@@ -9,3 +9,5 @@ TODO.md
 
 # repowise index artifacts
 .repowise/
+
+.env.k3s
