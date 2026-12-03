@@ -24,6 +24,24 @@ func mmuIntegrationURL(t *testing.T) string {
 	return url
 }
 
+// integEmbedder is a deterministic embedder (FNV-seeded vector, memory
+// card #844 pattern): same text → same vector, different texts differ.
+type integEmbedder struct{ dim int }
+
+func (e *integEmbedder) Embed(_ context.Context, _ string, texts []string) ([][]float32, error) {
+	out := make([][]float32, len(texts))
+	for i, text := range texts {
+		vec := make([]float32, e.dim)
+		h := memory.FNV64a(text)
+		for j := range vec {
+			h = h*1099511628211 + uint64(j)
+			vec[j] = float32(h%1000) / 1000.0
+		}
+		out[i] = vec
+	}
+	return out, nil
+}
+
 func newIntegStore(t *testing.T, url string) *Store {
 	t.Helper()
 	coll := fmt.Sprintf("viktor_mmu_it_%d", time.Now().UnixNano())
@@ -132,6 +150,43 @@ func TestMMUIntegrationTierTransitions(t *testing.T) {
 	}
 	if c := to.Counters()["pinned->cold"]; c != 1 {
 		t.Fatalf("counters: %v", to.Counters())
+	}
+}
+
+func TestMMUIntegrationE2ETaskToPage(t *testing.T) {
+	url := mmuIntegrationURL(t)
+	s := newIntegStore(t, url)
+	ctx := context.Background()
+	// Deterministic embedder (memory card #844 pattern): the e2e proves
+	// task → page → task_id retrieval through a real Qdrant without
+	// requiring Ollama; the Ollama path is covered by memory's suite.
+	p := NewPipeline(s, &integEmbedder{dim: 8}, "bge-m3")
+	tasks := []memory.Task{
+		{ID: 1663, ProjectID: 8, Title: "mmu: task-to-page pipeline", Description: "create page from task, find it by task_id"},
+		{ID: 1664, ProjectID: 8, Title: "mmu: fault handler", Description: "intercept tool calls in registry"},
+	}
+	if err := p.UpsertTaskPages(ctx, "ses_e2e", tasks...); err != nil {
+		t.Skipf("qdrant unreachable: %v", err)
+	}
+	got, err := p.GetTaskPages(ctx, 1663, 0)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("e2e retrieval by task_id: %d pages (%v)", len(got), err)
+	}
+	if got[0].Key != "task-1663" || got[0].Tier != TierCold || got[0].Source != SourceTask {
+		t.Fatalf("e2e page shape: %+v", got[0])
+	}
+	// The other task is not leaked by the filter.
+	if got, _ := p.GetTaskPages(ctx, 9999, 0); len(got) != 0 {
+		t.Fatalf("foreign task_id leaked: %d", len(got))
+	}
+	// Tier transition on top of the pipeline page (phase 1 composition).
+	to := NewTierOps(s)
+	if err := to.Promote(ctx, "task-1663", TierPinned); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = p.GetTaskPages(ctx, 1663, 0)
+	if got[0].Tier != TierPinned {
+		t.Fatalf("promote after pipeline upsert: %+v", got[0])
 	}
 }
 
