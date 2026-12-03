@@ -63,6 +63,70 @@ type Registry struct {
 	// board is the optional kanban board profile config (card #845);
 	// nil = builtin default profile.
 	board *config.BoardSection
+	// pageSink records MMU page accesses for fault detection
+	// (ADR 0005, cards MMU-2.1/2.2); nil = feature off. Its errors are
+	// swallowed by contract: the sink never breaks the tool path.
+	pageSink PageAccessSink
+}
+
+// PageAccessSink records page accesses for the semantic MMU fault
+// layer. Satisfied by *mmu.PageRegistry (structural interface keeps the
+// tools package free of an mmu import). Implementations must be
+// best-effort: instrument() logs and drops their errors.
+type PageAccessSink interface {
+	RecordPageAccess(ctx context.Context, sessionID, pageKey, state, tool string) error
+}
+
+// SetPageSink installs the optional MMU page access sink (card MMU-2.1).
+func (r *Registry) SetPageSink(sink PageAccessSink) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pageSink = sink
+}
+
+// pageSinkFor returns the installed sink or nil.
+func (r *Registry) pageSinkFor() PageAccessSink {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.pageSink
+}
+
+// PageSink returns the installed sink for tool handlers that map calls
+// to page keys (card MMU-2.2). Nil = fault detection off.
+func (r *Registry) PageSink() PageAccessSink {
+	return r.pageSinkFor()
+}
+
+type ctxKey int
+
+const sessionIDKey ctxKey = 1
+
+// SessionIDFromContext returns the MCP session id instrument() attached
+// to the call context, or "" outside a call.
+func SessionIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(sessionIDKey).(string)
+	return id
+}
+
+// observePageAccess records a page access best-effort: errors and
+// panics of the sink must never alter the tool call result (degrade
+// pattern, card MMU-2.1).
+func (r *Registry) observePageAccess(ctx context.Context, sessionID, pageKey, state, tool string) {
+	if sessionID == "" || pageKey == "" {
+		return
+	}
+	sink := r.pageSinkFor()
+	if sink == nil {
+		return
+	}
+	defer func() { _ = recover() }() //nolint:errcheck // a broken sink must not take the tool path down
+	if err := sink.RecordPageAccess(ctx, sessionID, pageKey, state, tool); err != nil && r.logger != nil {
+		r.logger.LogAttrs(ctx, slog.LevelDebug, "mmu page sink error",
+			slog.String("session", sessionID),
+			slog.String("page", pageKey),
+			slog.String("error", err.Error()),
+		)
+	}
 }
 
 func NewRegistry(server *mcp.Server, api *client.Client) *Registry {
@@ -229,6 +293,14 @@ func instrument[In, Out any](r *Registry, name string, h mcp.ToolHandlerFor[In, 
 		start := time.Now()
 		st := r.statsFor(name)
 		st.calls.Add(1)
+		// MMU fault-detection seam (card MMU-2.1): attach the MCP
+		// session id to the call context so handlers can record page
+		// accesses via r.PageSink() without an mcp dependency.
+		if req != nil && req.Session != nil {
+			if sid := req.Session.ID(); sid != "" {
+				ctx = context.WithValue(ctx, sessionIDKey, sid)
+			}
+		}
 		result, out, err := h(ctx, req, in)
 		if err != nil && errors.Is(err, client.ErrUnreachable) {
 			if _, isWrite := shadowWriteScope[name]; isWrite {
