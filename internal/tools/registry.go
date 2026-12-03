@@ -63,6 +63,9 @@ type Registry struct {
 	// board is the optional kanban board profile config (card #845);
 	// nil = builtin default profile.
 	board *config.BoardSection
+	// mmuSearch serves the mmu_search translator (card MMU-5.2); nil =
+	// feature off (tool answers not_configured).
+	mmuSearch MMUSearchProvider
 	// pageSink records MMU page accesses for fault detection
 	// (ADR 0005, cards MMU-2.1/2.2); nil = feature off. Its errors are
 	// swallowed by contract: the sink never breaks the tool path.

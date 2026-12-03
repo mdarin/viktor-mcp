@@ -35,6 +35,7 @@ func registerMemory(r *Registry) {
 	add[MemorySearchIn](r, "memory_search", "Semantic search over project memory (Vikunja tasks, comments, repo commits). Use for 'why/зачем' questions and historical context; returns task_id/title/snippet/status/commits/chunk_type/repo; optional repo narrows to one indexed repo", handleMemorySearch(r))
 	add[MemoryStatusIn](r, "memory_status", "Semantic memory index status: points, cursor, embed model", handleMemoryStatus(r))
 	add[MMUStatusIn](r, "mmu_status", "Semantic MMU status (ADR 0005): working set size, page faults, prefetch usefulness — how many prefetched pages were really requested within k steps; the honest-usefulness data for the MMU experiment", handleMMUStatus(r))
+	add[MMUSearchIn](r, "mmu_search", "Semantic TLB address translation (ADR 0005): query + project → RRF merge of history BM25 and memory semantics → exact pages in the MMU working-set collection; degrades by half, never blocks", handleMMUSearch(r))
 }
 
 // notConfigured is the degradation row when the instance has no memory

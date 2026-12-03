@@ -1221,6 +1221,25 @@
     "name": "memory_status"
   },
   {
+    "description": "Semantic TLB address translation (ADR 0005): query + project → RRF merge of history BM25 and memory semantics → exact pages in the MMU working-set collection; degrades by half, never blocks",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "type": "integer"
+        },
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "mmu_search"
+  },
+  {
     "description": "Semantic MMU status (ADR 0005): working set size, page faults, prefetch usefulness — how many prefetched pages were really requested within k steps; the honest-usefulness data for the MMU experiment",
     "inputSchema": {
       "additionalProperties": false,
