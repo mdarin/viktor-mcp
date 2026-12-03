@@ -49,7 +49,7 @@ type PredictorCostPolicy struct{}
 
 func (PredictorCostPolicy) Name() string { return "predictor+cost" }
 
-func (PredictorCostPolicy) Victim(r []Resident, incoming string) string {
+func (PredictorCostPolicy) Victim(r []Resident, _ string) string {
 	// Stage 1: only un-predicted pages are evictable.
 	pool := make([]int, 0, len(r))
 	for i := range r {
@@ -58,15 +58,18 @@ func (PredictorCostPolicy) Victim(r []Resident, incoming string) string {
 		}
 	}
 	if len(pool) == 0 {
+		if len(r) == 0 {
+			return "" // defensive: no residents, no victim
+		}
 		// Everything is a prediction now: the oldest hint releases its
 		// slot (never hang the simulator).
-		worst := 0
-		for i := range r {
-			if r[i].LastUsed < r[worst].LastUsed {
-				worst = i
+		oldest := r[0]
+		for _, res := range r[1:] {
+			if res.LastUsed < oldest.LastUsed {
+				oldest = res
 			}
 		}
-		return r[worst].Key
+		return oldest.Key
 	}
 	worst := pool[0]
 	worstScore := -1.0

@@ -1,7 +1,6 @@
 package mmu
 
 import (
-	"fmt"
 	"testing"
 )
 
@@ -60,12 +59,10 @@ func TestAllPoliciesComparableOnHarness(t *testing.T) {
 		keys[i] = c.Key
 	}
 	policies := []EvictionPolicy{LRUPolicy{}, &GDSPolicy{}, CostAwarePolicy{}, PredictorCostPolicy{}}
-	var reps []HarnessReport
 	for _, seed := range []int64{1, 7, 42, 99} {
 		tr := GenerateTrajectory("work", seed, keys, 6, 400)
 		for _, pol := range policies {
 			rep := Simulate(tr, pol, corpus)
-			reps = append(reps, rep)
 			if rep.HitRate <= 0 || rep.HitRate >= 1 {
 				t.Fatalf("%s hit rate out of range: %+v", pol.Name(), rep)
 			}
@@ -85,5 +82,4 @@ func TestAllPoliciesComparableOnHarness(t *testing.T) {
 	if g1 != g2 {
 		t.Fatalf("GDSF rerun diverged: %+v vs %+v", g1, g2)
 	}
-	fmt.Sprint() // keep fmt for the log format above
 }
