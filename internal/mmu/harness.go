@@ -81,28 +81,28 @@ func (LRUPolicy) Victim(r []Resident, _ string) string {
 }
 
 // CostAwarePolicy is the mmu design policy: evict stale AND cheap
-// first — age divided by recovery cost, the highest score leaves
-// (MMU-1.2's "холодные и дешёвые уходят первыми"). Prefetched pages
-// age faster: an unused hint should release its slot sooner.
+// first — the minimal (recency_rank × recovery_cost) product leaves,
+// so both old and cheap push a page toward the door (MMU-1.2's
+// "холодные и дешёвые уходят первыми"). Prefetched pages age faster:
+// an unused hint should release its slot sooner.
 type CostAwarePolicy struct{}
 
 func (CostAwarePolicy) Name() string { return "cost-aware" }
 
 func (CostAwarePolicy) Victim(r []Resident, _ string) string {
-	best := 0
-	bestScore := -1.0
+	worst := 0
+	worstScore := -1.0
 	for i := range r {
-		age := r[i].LastUsed
+		rank := float64(r[i].LastUsed + 1) // 1 = oldest step seen so far
 		if r[i].Prefetched {
-			age *= 2
+			rank /= 2 // unused hints release their slots sooner
 		}
-		score := float64(age) / (r[i].Cost + 0.5)
-		if score > bestScore {
-			bestScore = score
-			best = i
+		score := 1.0 / (rank * (r[i].Cost + 0.5))
+		if score > worstScore {
+			worstScore, worst = score, i
 		}
 	}
-	return r[best].Key
+	return r[worst].Key
 }
 
 // HarnessReport is one policy's numbers over one trajectory.
