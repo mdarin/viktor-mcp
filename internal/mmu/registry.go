@@ -95,7 +95,23 @@ CREATE TABLE IF NOT EXISTS faults (
     active_task INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_faults_session ON faults (session_id);`
+CREATE INDEX IF NOT EXISTS idx_faults_session ON faults (session_id);
+CREATE TABLE IF NOT EXISTS working_set (
+    session_id TEXT NOT NULL,
+    page_key   TEXT NOT NULL,
+    reason     TEXT NOT NULL,
+    added_at   TEXT NOT NULL,
+    PRIMARY KEY (session_id, page_key)
+);
+CREATE INDEX IF NOT EXISTS idx_working_set_session ON working_set (session_id);
+CREATE TABLE IF NOT EXISTS ws_stats (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    metric     TEXT NOT NULL,
+    value      INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ws_stats_session ON ws_stats (session_id);`
 	if _, err := r.db.Exec(schema); err != nil {
 		return fmt.Errorf("mmu: registry migrate: %w", err)
 	}
@@ -180,14 +196,20 @@ func (r *PageRegistry) CountBySession(ctx context.Context, sessionID string) (in
 }
 
 // DeleteSession removes the session's rows (session teardown); unknown
-// sessions are a no-op.
+// sessions are a no-op. The working set goes with it — it is
+// session-scoped; the fault and ws_stats journals are kept (history
+// outlives sessions).
 func (r *PageRegistry) DeleteSession(ctx context.Context, sessionID string) error {
 	if r == nil || r.db == nil {
 		return errors.New("mmu: registry is closed")
 	}
-	_, err := r.db.ExecContext(ctx, `DELETE FROM page_access WHERE session_id = ?`, sessionID)
-	if err != nil {
-		return fmt.Errorf("mmu: delete session: %w", err)
+	for _, stmt := range []string{
+		`DELETE FROM page_access WHERE session_id = ?`,
+		`DELETE FROM working_set WHERE session_id = ?`,
+	} {
+		if _, err := r.db.ExecContext(ctx, stmt, sessionID); err != nil {
+			return fmt.Errorf("mmu: delete session: %w", err)
+		}
 	}
 	return nil
 }
