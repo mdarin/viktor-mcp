@@ -111,7 +111,23 @@ CREATE TABLE IF NOT EXISTS ws_stats (
     value      INTEGER NOT NULL,
     created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_ws_stats_session ON ws_stats (session_id);`
+CREATE INDEX IF NOT EXISTS idx_ws_stats_session ON ws_stats (session_id);
+CREATE TABLE IF NOT EXISTS access_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    page_key   TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_access_log_session ON access_log (session_id);
+CREATE TABLE IF NOT EXISTS prefetches (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    page_key   TEXT NOT NULL,
+    task_id    INTEGER NOT NULL DEFAULT 0,
+    why        TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_prefetches_session ON prefetches (session_id);`
 	if _, err := r.db.Exec(schema); err != nil {
 		return fmt.Errorf("mmu: registry migrate: %w", err)
 	}
@@ -263,6 +279,42 @@ INSERT INTO faults (session_id, page_key, tool, active_task, created_at)
 VALUES (?, ?, ?, ?, ?)`, e.SessionID, e.PageKey, e.Tool, e.ActiveTask, e.DetectedAt)
 	if err != nil {
 		return fmt.Errorf("mmu: insert fault: %w", err)
+	}
+	return nil
+}
+
+// accessLogCap bounds the per-session access log: it feeds the
+// prefetch-usefulness window (card MMU-4.3), which only ever looks k
+// steps back, so older rows are dead weight.
+const accessLogCap = 1000
+
+// insertAccessLog appends one raw access row (every Observe, fault or
+// not) and prunes the session's log beyond the cap. The ordered log is
+// what makes "requested within the next k steps" decidable.
+func (r *PageRegistry) insertAccessLog(ctx context.Context, sessionID, pageKey string) error {
+	if _, err := r.db.ExecContext(ctx, `
+INSERT INTO access_log (session_id, page_key, created_at) VALUES (?, ?, ?)`,
+		sessionID, pageKey, nowRFC3339()); err != nil {
+		return fmt.Errorf("mmu: access log insert: %w", err)
+	}
+	_, err := r.db.ExecContext(ctx, `
+DELETE FROM access_log WHERE session_id = ? AND id NOT IN (
+    SELECT id FROM access_log WHERE session_id = ? ORDER BY id DESC LIMIT ?
+)`, sessionID, sessionID, accessLogCap)
+	if err != nil {
+		return fmt.Errorf("mmu: access log prune: %w", err)
+	}
+	return nil
+}
+
+// insertPrefetch journals one prefetch decision (card MMU-4.3): the
+// usefulness aggregate is computed from this journal, never guessed.
+func (r *PageRegistry) insertPrefetch(ctx context.Context, sessionID, pageKey string, taskID int64, why string) error {
+	_, err := r.db.ExecContext(ctx, `
+INSERT INTO prefetches (session_id, page_key, task_id, why, created_at)
+VALUES (?, ?, ?, ?, ?)`, sessionID, pageKey, taskID, why, nowRFC3339())
+	if err != nil {
+		return fmt.Errorf("mmu: insert prefetch: %w", err)
 	}
 	return nil
 }

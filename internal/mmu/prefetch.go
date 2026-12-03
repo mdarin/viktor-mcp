@@ -140,6 +140,10 @@ func (p *Prefetcher) PrefetchFor(ctx context.Context, sessionID string, activeTa
 		if err := p.reg.AddToWorkingSet(ctx, sessionID, key, ReasonPrefetch); err != nil {
 			return res, err
 		}
+		if err := p.reg.insertPrefetch(ctx, sessionID, key, n.TaskID,
+			fmt.Sprintf("active task %d blocks %d «%s» (working set covers %s)", activeTask, n.TaskID, n.Title, covered)); err != nil {
+			return res, err
+		}
 		res.Decisions = append(res.Decisions, PrefetchDecision{
 			PageKey: key,
 			TaskID:  n.TaskID,

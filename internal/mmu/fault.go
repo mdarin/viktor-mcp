@@ -66,6 +66,11 @@ func (d *FaultDetector) Observe(ctx context.Context, sessionID, pageKey, tool st
 		if err := d.reg.insertFault(ctx, event); err != nil {
 			return FaultEvent{}, false, err
 		}
+		// The fault is itself a request: it lands in the access log so
+		// prefetch-usefulness windows see it (card MMU-4.3).
+		if err := d.reg.insertAccessLog(ctx, sessionID, pageKey); err != nil {
+			return FaultEvent{}, false, err
+		}
 		// Re-request semantics: the fault resolves itself, so the next
 		// access is not a duplicate event (idempotency AC).
 		if err := d.reg.MarkPageState(ctx, sessionID, pageKey, StateRequested); err != nil {
@@ -74,6 +79,9 @@ func (d *FaultDetector) Observe(ctx context.Context, sessionID, pageKey, tool st
 		return event, true, nil
 	}
 	if err := d.reg.RecordPageAccess(ctx, sessionID, pageKey, string(StateRequested), tool); err != nil {
+		return FaultEvent{}, false, err
+	}
+	if err := d.reg.insertAccessLog(ctx, sessionID, pageKey); err != nil {
 		return FaultEvent{}, false, err
 	}
 	return FaultEvent{}, false, nil

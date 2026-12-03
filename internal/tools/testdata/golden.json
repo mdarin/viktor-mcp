@@ -1221,6 +1221,19 @@
     "name": "memory_status"
   },
   {
+    "description": "Semantic MMU status (ADR 0005): working set size, page faults, prefetch usefulness — how many prefetched pages were really requested within k steps; the honest-usefulness data for the MMU experiment",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "k": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "mmu_status"
+  },
+  {
     "description": "Analyze project data to discover meaningful grouping dimensions",
     "inputSchema": {
       "additionalProperties": false,

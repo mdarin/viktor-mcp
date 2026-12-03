@@ -67,6 +67,9 @@ type Registry struct {
 	// (ADR 0005, cards MMU-2.1/2.2); nil = feature off. Its errors are
 	// swallowed by contract: the sink never breaks the tool path.
 	pageSink PageAccessSink
+	// mmuStatus serves the mmu_status report (card MMU-4.3); nil =
+	// feature off (tool answers not_configured).
+	mmuStatus MMUStatusProvider
 }
 
 // PageAccessSink records page accesses for the semantic MMU fault

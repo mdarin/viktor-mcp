@@ -46,8 +46,8 @@ func TestBuildE2EToolsList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 113 {
-		t.Errorf("tools/list = %d, want 113", len(res.Tools))
+	if len(res.Tools) != 114 {
+		t.Errorf("tools/list = %d, want 114", len(res.Tools))
 	}
 	names := map[string]bool{}
 	raw, _ := json.Marshal(res.Tools)
@@ -58,7 +58,7 @@ func TestBuildE2EToolsList(t *testing.T) {
 	for _, tl := range tools {
 		names[tl.Name] = true
 	}
-	for _, want := range []string{"task_create", "project_list", "today_actions", "kanban_setup", "memory_search", "memory_status"} {
+	for _, want := range []string{"task_create", "project_list", "today_actions", "kanban_setup", "memory_search", "memory_status", "mmu_status"} {
 		if !names[want] {
 			t.Errorf("missing tool %q", want)
 		}
