@@ -42,15 +42,40 @@ func NewFaultJournal(api *client.Client, projectTitle string) *FaultJournal {
 	return &FaultJournal{api: api, projectTitle: projectTitle}
 }
 
-// findProject scans projects for the exact title match.
-func (j *FaultJournal) findProject(ctx context.Context) (int64, error) {
+// ensureProject find-or-creates a project by exact title.
+func ensureProject(ctx context.Context, api *client.Client, title string) (int64, error) {
+	id, err := projectIDByTitle(ctx, api, title)
+	if err != nil {
+		return 0, err
+	}
+	if id != 0 {
+		return id, nil
+	}
+	var created map[string]any
+	if err := api.CreateProject(ctx, map[string]any{"title": title}, &created); err != nil {
+		return 0, fmt.Errorf("mmu: create project %q: %w", title, err)
+	}
+	id = asInt64(created["id"])
+	if id == 0 {
+		return 0, fmt.Errorf("mmu: project %q created without id", title)
+	}
+	return id, nil
+}
+
+// projectIDByTitle returns the id of the project titled title, 0 when
+// absent.
+func projectIDByTitle(ctx context.Context, api *client.Client, title string) (int64, error) {
 	var projects []map[string]any
-	if err := j.api.ListProjects(ctx, client.ListParams{}, &projects); err != nil {
-		return 0, fmt.Errorf("mmu: journal list projects: %w", err)
+	if err := api.ListProjects(ctx, client.ListParams{}, &projects); err != nil {
+		return 0, fmt.Errorf("mmu: list projects: %w", err)
 	}
 	for _, p := range projects {
-		if str(p["title"]) == j.projectTitle {
-			return int64(asInt64(p["id"])), nil
+		if str(p["title"]) == title {
+			id := asInt64(p["id"])
+			if id == 0 {
+				return 0, fmt.Errorf("mmu: project %q has no id", title)
+			}
+			return id, nil
 		}
 	}
 	return 0, nil
@@ -66,19 +91,9 @@ func (j *FaultJournal) EnsureProject(ctx context.Context) (int64, error) {
 	if j.projectID != 0 {
 		return j.projectID, nil
 	}
-	id, err := j.findProject(ctx)
+	id, err := ensureProject(ctx, j.api, j.projectTitle)
 	if err != nil {
 		return 0, err
-	}
-	if id == 0 {
-		var created map[string]any
-		if err := j.api.CreateProject(ctx, map[string]any{"title": j.projectTitle}, &created); err != nil {
-			return 0, fmt.Errorf("mmu: journal create project: %w", err)
-		}
-		id = asInt64(created["id"])
-	}
-	if id == 0 {
-		return 0, fmt.Errorf("mmu: journal project %q has no id", j.projectTitle)
 	}
 	j.projectID = id
 

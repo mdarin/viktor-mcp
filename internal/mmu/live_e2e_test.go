@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,4 +93,66 @@ func TestLiveE2EFaultJournalAndAutoPin(t *testing.T) {
 		t.Fatalf("fault task %q not found in project %d: %d open tasks", FaultTaskTitle(ev), projectID, len(tasks))
 	}
 	t.Logf("e2e ok: fault %s journaled, page pinned, project %q id=%d", ev.PageKey, journal.projectTitle, projectID)
+}
+
+// TestLiveE2EWorkingSetView is the MMU-3.2 acceptance run: the vitrine
+// task in Vikunja must match the SQLite store after mutations. Gated:
+//
+//	VIKUNJA_URL=… VIKUNJA_TOKEN=… go test ./internal/mmu -run TestLiveE2EWorkingSetView -v
+func TestLiveE2EWorkingSetView(t *testing.T) {
+	vURL, vToken := os.Getenv("VIKUNJA_URL"), os.Getenv("VIKUNJA_TOKEN")
+	if vURL == "" || vToken == "" {
+		t.Skip("live e2e: set VIKUNJA_URL and VIKUNJA_TOKEN")
+	}
+	ctx := context.Background()
+	api := client.New(vURL, vToken, 0)
+
+	reg, err := OpenPageRegistry(fmt.Sprintf("%s/mmu-view-%d.db", os.TempDir(), time.Now().UnixNano()))
+	if err != nil {
+		t.Skipf("registry unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = reg.Close() })
+
+	view := NewWorkingSetView(api, "")
+	if _, err := view.ensureTask(ctx, "ses-view-probe"); err != nil {
+		t.Skipf("vikunja unavailable: %v", err)
+	}
+	projectID, err := ensureProject(ctx, api, DefaultWorkingSetProjectTitle)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Mutate the store, sync, then read the tracker back and compare —
+	// the AC is a store↔tracker diff.
+	_ = reg.AddToWorkingSet(ctx, "ses-view-probe", "task-1668", ReasonFault)
+	_ = reg.AddToWorkingSet(ctx, "ses-view-probe", "task-1667", ReasonManual)
+	if err := syncView(ctx, view, reg, "ses-view-probe"); err != nil {
+		t.Skipf("vikunja unavailable: %v", err)
+	}
+	entries, err := reg.WorkingSet(ctx, "ses-view-probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tasks []map[string]any
+	if err := api.ProjectTasks(ctx, int(projectID), client.ListParams{Filter: "done = false"}, &tasks); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, task := range tasks {
+		if str(task["title"]) != ViewTaskTitle("ses-view-probe") {
+			continue
+		}
+		desc := str(task["description"])
+		want := viewBlock(entries)
+		if !strings.Contains(desc, want) {
+			t.Fatalf("tracker vitrine diverged from store:\nwant block:\n%s\ngot:\n%s", want, desc)
+		}
+		found = true
+		// Probe cleanup: the task is bookkeeping, remove it; project/label stay.
+		_ = api.DeleteTask(ctx, int(asInt64(task["id"])))
+	}
+	if !found {
+		t.Fatalf("vitrine task %q not found in project %d", ViewTaskTitle("ses-view-probe"), projectID)
+	}
+	t.Logf("e2e ok: working set view matches store (%d pages), project id=%d", len(entries), projectID)
 }

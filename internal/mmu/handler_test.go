@@ -3,6 +3,7 @@ package mmu
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -39,6 +40,11 @@ func newFakeVikunja(t *testing.T) (*fakeVikunja, *client.Client) {
 			writeJSON(w, body)
 			return
 		}
+		// Honor pagination: empty second page terminates the listing.
+		if r.URL.Query().Get("page") == "2" {
+			writeJSON(w, []map[string]any{})
+			return
+		}
 		writeJSON(w, f.projects)
 	})
 	mux.HandleFunc("/api/v2/labels", func(w http.ResponseWriter, r *http.Request) {
@@ -57,12 +63,46 @@ func newFakeVikunja(t *testing.T) (*fakeVikunja, *client.Client) {
 	mux.HandleFunc("/api/v2/projects/77/tasks", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if r.Method != http.MethodPost {
+			// Honor pagination: empty second page terminates the listing.
+			if r.URL.Query().Get("page") == "2" {
+				writeJSON(w, []map[string]any{})
+				return
+			}
+			writeJSON(w, f.tasks)
+			return
+		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.nextID++
 		body["id"] = float64(f.nextID)
 		f.tasks = append(f.tasks, body)
 		writeJSON(w, body)
+	})
+	mux.HandleFunc("/api/v2/tasks/", func(w http.ResponseWriter, r *http.Request) {
+		var id int
+		fmt.Sscanf(r.URL.Path, "/api/v2/tasks/%d", &id)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, task := range f.tasks {
+			if int(task["id"].(float64)) != id {
+				continue
+			}
+			if r.Method == http.MethodGet {
+				writeJSON(w, task)
+				return
+			}
+			if r.Method == http.MethodPut {
+				var body map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				if d, ok := body["description"]; ok {
+					task["description"] = d
+				}
+				writeJSON(w, task)
+				return
+			}
+		}
+		http.NotFound(w, r)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
