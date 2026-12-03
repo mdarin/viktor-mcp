@@ -243,3 +243,44 @@ func (c *QdrantClient) SearchPoints(ctx context.Context, name string, vector []f
 	}
 	return out.Result, nil
 }
+
+// CreatePayloadIndex adds a payload index (idempotent on the Qdrant
+// side: re-creating an index with the same schema is a no-op). Used by
+// the mmu layer (ADR 0005) to keep tier/session filters below HNSW
+// traversal.
+func (c *QdrantClient) CreatePayloadIndex(ctx context.Context, name, field, schema string) error {
+	body := map[string]any{"field_name": field, "field_schema": schema}
+	return c.do(ctx, http.MethodPut, "/collections/"+name+"/index", body, nil)
+}
+
+// ScrollByFilter returns up to limit points matching the filter in a
+// single page (unlike ScrollAll, which pages through everything). Used
+// by the mmu layer for keyed/tiered page retrieval.
+func (c *QdrantClient) ScrollByFilter(ctx context.Context, name string, filter *SearchFilter, limit int) ([]Point, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	body := map[string]any{
+		"limit":        limit,
+		"with_vector":  false,
+		"with_payload": true,
+	}
+	if filter != nil {
+		body["filter"] = filter
+	}
+	var out scrollResult
+	if err := c.do(ctx, http.MethodPost, "/collections/"+name+"/points/scroll", body, &out); err != nil {
+		return nil, err
+	}
+	points := make([]Point, 0, len(out.Result.Points))
+	for _, p := range out.Result.Points {
+		points = append(points, Point{ID: p.ID, Payload: p.Payload})
+	}
+	return points, nil
+}
+
+// DeleteCollection removes the whole collection (test cleanup, mmu
+// layer lifecycle).
+func (c *QdrantClient) DeleteCollection(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, "/collections/"+name, nil, nil)
+}
