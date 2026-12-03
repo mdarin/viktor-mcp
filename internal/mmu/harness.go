@@ -262,6 +262,51 @@ func GenerateTrajectory(name string, seed int64, keys []string, capacity, steps 
 	return tr
 }
 
+// GenerateLaggedTrajectory is the prediction-friendly variant
+// (MMU-6.4): prefetch hints for a new working set land `lag` steps
+// BEFORE the first real request to it — the window in which a
+// prediction must survive eviction to pay off. Policies that protect
+// predicted demand differ from plain cost-awareness exactly here;
+// the instant-hint generator cannot tell them apart.
+func GenerateLaggedTrajectory(name string, seed int64, keys []string, capacity, steps, lag int) Trajectory {
+	if lag < 1 {
+		panic("harness: lag must be positive")
+	}
+	rng := rand.New(rand.NewSource(seed)) // #nosec G404 — the seed IS the feature: reproducibility, not secrecy
+	tr := Trajectory{Name: name, Seed: seed, Capacity: capacity}
+	push := func(key string, kind AccessKind) {
+		tr.Accesses = append(tr.Accesses, Access{Step: len(tr.Accesses), Key: key, Kind: kind})
+	}
+	if len(keys) < 8 {
+		panic("harness: need at least 8 corpus keys")
+	}
+	current := keys[:4]
+	for s := 0; s < steps; {
+		// Switch: predict the new set, keep working on the old one
+		// for lag steps, then burst on the prediction.
+		prev := current
+		start := 4 + rng.Intn(len(keys)-4)
+		end := start + 4
+		if end > len(keys) {
+			end = len(keys)
+		}
+		next := keys[start:end]
+		for _, k := range next {
+			push(k, AccessPrefetch)
+		}
+		for d := 0; d < lag && s < steps; d++ {
+			push(prev[rng.Intn(len(prev))], AccessRequest)
+			s++
+		}
+		for b := 0; b < 10 && s < steps; b++ {
+			push(next[rng.Intn(len(next))], AccessRequest)
+			s++
+		}
+		current = next
+	}
+	return tr
+}
+
 // FormatReports renders the artifact table (sorted for stable docs).
 func FormatReports(reps []HarnessReport) string {
 	sorted := append([]HarnessReport(nil), reps...)
