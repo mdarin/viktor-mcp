@@ -86,7 +86,16 @@ CREATE TABLE IF NOT EXISTS page_access (
     accesses    INTEGER NOT NULL DEFAULT 1,
     last_access TEXT NOT NULL,
     PRIMARY KEY (session_id, page_key)
-);`
+);
+CREATE TABLE IF NOT EXISTS faults (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  TEXT NOT NULL,
+    page_key    TEXT NOT NULL,
+    tool        TEXT NOT NULL DEFAULT '',
+    active_task INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_faults_session ON faults (session_id);`
 	if _, err := r.db.Exec(schema); err != nil {
 		return fmt.Errorf("mmu: registry migrate: %w", err)
 	}
@@ -179,6 +188,59 @@ func (r *PageRegistry) DeleteSession(ctx context.Context, sessionID string) erro
 	_, err := r.db.ExecContext(ctx, `DELETE FROM page_access WHERE session_id = ?`, sessionID)
 	if err != nil {
 		return fmt.Errorf("mmu: delete session: %w", err)
+	}
+	return nil
+}
+
+// MarkPageState sets the page's lifecycle state without counting an
+// access (eviction and pinning are transitions, not requests). A
+// missing row is inserted with accesses = 0.
+func (r *PageRegistry) MarkPageState(ctx context.Context, sessionID, pageKey string, state PageState) error {
+	if err := state.Validate(); err != nil {
+		return err
+	}
+	if sessionID == "" || pageKey == "" {
+		return errors.New("mmu: mark state needs session_id and page_key")
+	}
+	if r == nil || r.db == nil {
+		return errors.New("mmu: registry is closed")
+	}
+	_, err := r.db.ExecContext(ctx, `
+INSERT INTO page_access (session_id, page_key, state, accesses, last_access)
+VALUES (?, ?, ?, 0, ?)
+ON CONFLICT (session_id, page_key) DO UPDATE SET
+    state = excluded.state,
+    last_access = excluded.last_access`,
+		sessionID, pageKey, string(state), nowRFC3339())
+	if err != nil {
+		return fmt.Errorf("mmu: mark state: %w", err)
+	}
+	return nil
+}
+
+// accessRow returns the session's row for a page; nil when absent.
+func (r *PageRegistry) accessRow(ctx context.Context, sessionID, pageKey string) (*PageAccess, error) {
+	var a PageAccess
+	err := r.db.QueryRowContext(ctx, `
+SELECT session_id, page_key, state, tool, accesses, last_access
+FROM page_access WHERE session_id = ? AND page_key = ?`, sessionID, pageKey).
+		Scan(&a.SessionID, &a.PageKey, &a.State, &a.Tool, &a.Accesses, &a.LastAccess)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("mmu: access row: %w", err)
+	}
+	return &a, nil
+}
+
+// insertFault appends a fault event to the journal.
+func (r *PageRegistry) insertFault(ctx context.Context, e FaultEvent) error {
+	_, err := r.db.ExecContext(ctx, `
+INSERT INTO faults (session_id, page_key, tool, active_task, created_at)
+VALUES (?, ?, ?, ?, ?)`, e.SessionID, e.PageKey, e.Tool, e.ActiveTask, e.DetectedAt)
+	if err != nil {
+		return fmt.Errorf("mmu: insert fault: %w", err)
 	}
 	return nil
 }
