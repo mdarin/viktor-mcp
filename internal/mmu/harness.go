@@ -215,7 +215,7 @@ func Simulate(tr Trajectory, policy EvictionPolicy, corpus []PageMeta) HarnessRe
 // switches to a fresh set, returns to an earlier one (revisits), and
 // one-off probes (guaranteed misses).
 func GenerateTrajectory(name string, seed int64, keys []string, capacity, steps int) Trajectory {
-	rng := rand.New(rand.NewSource(seed))
+	rng := rand.New(rand.NewSource(seed)) // #nosec G404 — the seed IS the feature: reproducibility, not secrecy
 	tr := Trajectory{Name: name, Seed: seed, Capacity: capacity}
 	push := func(key string, kind AccessKind) {
 		tr.Accesses = append(tr.Accesses, Access{Step: len(tr.Accesses), Key: key, Kind: kind})
