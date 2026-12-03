@@ -215,3 +215,12 @@ func (s *Store) Count(ctx context.Context) (int64, error) {
 	}
 	return s.store.Count(ctx, s.cfg.Collection)
 }
+
+// qdrantClient returns the concrete client when the store is wired to
+// a real Qdrant (test cleanup); nil with fakes.
+func (s *Store) qdrantClient() *memory.QdrantClient {
+	if c, ok := s.store.(*memory.QdrantClient); ok {
+		return c
+	}
+	return nil
+}

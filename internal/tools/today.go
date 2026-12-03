@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"viktor/internal/fsmstate"
+	"viktor/internal/mmu"
 	"viktor/internal/scoring"
 
 	"viktor/internal/client"
@@ -97,6 +98,10 @@ func (r *Registry) stalledTaskIDs(ctx context.Context, instance string) map[int]
 // fetchOpenTasks returns open tasks either for one project (projectID > 0)
 // or across the whole instance. The project filter was silently dropped
 // before card #887 — the parameter must reach the API.
+//
+// MMU bookkeeping tasks (labels "fault"/"working_set", ADR 0005 card
+// MMU-2.3) are excluded in every scope: they are machine journal rows,
+// never agent work for the today_* scoring.
 func fetchOpenTasks(ctx context.Context, r *Registry, projectID int) ([]map[string]any, error) {
 	var tasks []map[string]any
 	p := client.ListParams{Filter: "done = false"}
@@ -109,10 +114,37 @@ func fetchOpenTasks(ctx context.Context, r *Registry, projectID int) ([]map[stri
 	if err != nil {
 		return nil, err
 	}
-	if tasks == nil {
-		tasks = []map[string]any{}
+	filtered := tasks[:0]
+	for _, t := range tasks {
+		if hasMachineLabel(t) {
+			continue
+		}
+		filtered = append(filtered, t)
 	}
-	return tasks, nil
+	if filtered == nil {
+		filtered = []map[string]any{}
+	}
+	return filtered, nil
+}
+
+// hasMachineLabel reports whether the task carries an MMU bookkeeping
+// label.
+func hasMachineLabel(t map[string]any) bool {
+	labels, ok := t["labels"].([]any)
+	if !ok {
+		return false
+	}
+	for _, l := range labels {
+		m, ok := l.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch title, _ := m["title"].(string); title {
+		case mmu.LabelFault, mmu.LabelWorkingSet:
+			return true
+		}
+	}
+	return false
 }
 
 type TodayActionsIn struct {

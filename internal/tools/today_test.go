@@ -3,6 +3,8 @@ package tools
 import (
 	"strings"
 	"testing"
+
+	"viktor/internal/mmu"
 )
 
 func TestDeferMarker(t *testing.T) {
@@ -272,5 +274,49 @@ func TestTodayReckoningProjectFilter(t *testing.T) {
 	}
 	if out["count"] != float64(0) {
 		t.Fatalf("reckoning for project 8 = %v", out)
+	}
+}
+
+// TestTodayExcludesMMUBookkeeping pins the MMU-2.3 AC: fault tasks
+// (label "fault") never enter today_* scoring, in any project scope.
+func TestTodayExcludesMMUBookkeeping(t *testing.T) {
+	f, session := newCRUDFixture(t)
+	f.tasks[301]["labels"] = []any{map[string]any{"id": float64(2), "title": mmu.LabelFault}}
+	out, err := callCRUD(t, session, "today_actions", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only task 303 (unlabeled) may remain.
+	for _, i := range out["intents"].([]any) {
+		for _, it := range i.(map[string]any)["items"].([]any) {
+			if it.(map[string]any)["task_id"] == float64(301) {
+				t.Fatalf("fault task leaked into today_actions: %v", it)
+			}
+		}
+	}
+	f.tasks[301]["labels"] = []any{map[string]any{"id": float64(3), "title": mmu.LabelWorkingSet}}
+	out, err = callCRUD(t, session, "today_reckoning", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["count"] != float64(0) {
+		t.Fatalf("working_set task leaked into today_reckoning: %v", out)
+	}
+	// A regular label keeps the task visible.
+	f.tasks[301]["labels"] = []any{map[string]any{"id": float64(1), "title": "qa"}}
+	out, err = callCRUD(t, session, "today_actions", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	for _, i := range out["intents"].([]any) {
+		for _, it := range i.(map[string]any)["items"].([]any) {
+			if it.(map[string]any)["task_id"] == float64(301) {
+				seen = true
+			}
+		}
+	}
+	if !seen {
+		t.Fatalf("regular task must stay visible: %v", out)
 	}
 }
