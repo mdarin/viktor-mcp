@@ -205,6 +205,7 @@ func (w *WritePath) Submit(page Page) bool {
 		return false
 	}
 	page.Text = text
+	page = WithRecoveryCost(page)
 	select {
 	case w.queue <- writeJob{page: page}:
 		w.metrics.Accepted.Add(1)
@@ -220,6 +221,7 @@ func (w *WritePath) Submit(page Page) bool {
 // have embeddings. Skips the text policy (vector presence is the
 // explicit intent).
 func (w *WritePath) SubmitVector(page Page, vec []float32) bool {
+	page = WithRecoveryCost(page)
 	select {
 	case w.queue <- writeJob{page: page, vec: vec}:
 		w.metrics.Accepted.Add(1)

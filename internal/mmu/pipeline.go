@@ -59,14 +59,14 @@ func TaskText(task memory.Task) string {
 // session pins the page to one agent session; task_id is the join-key
 // back to the tracker (ADR 0003 convention).
 func PageFromTask(task memory.Task, session string) Page {
-	return Page{
+	return WithRecoveryCost(Page{
 		Key:       TaskKey(task.ID),
 		Text:      TaskText(task),
 		TaskID:    task.ID,
 		SessionID: session,
 		Tier:      TierCold,
 		Source:    SourceTask,
-	}
+	})
 }
 
 // TaskKey is the stable page key for a task id.
