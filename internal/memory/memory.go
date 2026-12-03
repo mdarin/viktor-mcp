@@ -6,6 +6,9 @@
 // Qdrant is only a semantic projection: Vikunja, git and repowise remain
 // the sources of truth. The index is write-only from the indexer; agents
 // never mutate it.
+//
+// Mutable session-scoped state (semantic MMU pages, tiers, pinning) lives
+// in a separate package/collection — see docs/adr/0005-semantic-mmu.md.
 package memory
 
 import (
