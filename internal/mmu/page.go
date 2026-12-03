@@ -56,6 +56,7 @@ const (
 	pkValidUntil   = "valid_until"  // RFC3339, empty = no expiry
 	pkRecoveryCost = "recovery_cost" // heuristic estimate of restore cost
 	pkSource       = "source"       // task | tool | thought
+	pkTool         = "tool"         // producing tool for tool-result pages
 	pkSnippet      = "snippet"      // text preview; full text lives in the vector
 	pkCreatedAt    = "created_at"   // RFC3339
 )
@@ -72,6 +73,7 @@ type Page struct {
 	ValidUntil   string        // RFC3339 or "" (no expiry)
 	RecoveryCost float64       // heuristic units, see card MMU-6.1
 	Source       SourceKind
+	Tool         string        // producing tool (tool-result pages, MMU-5.1)
 	CreatedAt    string        // RFC3339, filled on first upsert when empty
 }
 
@@ -107,6 +109,7 @@ func (p Page) point(instance string, vector []float32) memory.Point {
 			pkValidUntil:   p.ValidUntil,
 			pkRecoveryCost: p.RecoveryCost,
 			pkSource:       string(p.Source),
+			pkTool:         p.Tool,
 			pkSnippet:      snippet(p.Text),
 			pkCreatedAt:    p.CreatedAt,
 		},
@@ -132,6 +135,7 @@ func pageFromPoint(p memory.Point) (Page, bool) {
 	}
 	pg.Source = SourceKind(p.Payload[pkSource].(string))
 	pg.CreatedAt, _ = p.Payload[pkCreatedAt].(string)
+	pg.Tool, _ = p.Payload[pkTool].(string)
 	if s, ok := p.Payload[pkSnippet].(string); ok {
 		pg.Text = s
 	}
