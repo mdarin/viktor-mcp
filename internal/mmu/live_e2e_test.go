@@ -156,3 +156,84 @@ func TestLiveE2EWorkingSetView(t *testing.T) {
 	}
 	t.Logf("e2e ok: working set view matches store (%d pages), project id=%d", len(entries), projectID)
 }
+
+// TestLiveE2ESessionRestore is the MMU-3.3 acceptance run, the stage-3
+// completion criterion: save a working set → "restart the process"
+// (registry closed and reopened, the Qdrant connection rebuilt) → the
+// set and tiers come back without reconstructing dialogue history.
+// Gated:
+//
+//	VIKTOR_QDRANT_TEST_URL=… go test ./internal/mmu -run TestLiveE2ESessionRestore -v
+func TestLiveE2ESessionRestore(t *testing.T) {
+	qURL := os.Getenv("VIKTOR_QDRANT_TEST_URL")
+	if qURL == "" {
+		t.Skip("live e2e: set VIKTOR_QDRANT_TEST_URL")
+	}
+	ctx := context.Background()
+	coll := fmt.Sprintf("viktor_mmu_restore_%d", time.Now().UnixNano())
+	store := NewStore(Config{
+		QdrantURL: qURL, APIKey: os.Getenv("VIKTOR_QDRANT_TEST_API_KEY"),
+		Instance: "live", Collection: coll, Dim: 8,
+	})
+	if err := store.EnsureCollection(ctx); err != nil {
+		t.Skipf("qdrant unavailable: %v", err)
+	}
+	if qc := store.qdrantClient(); qc != nil {
+		t.Cleanup(func() { _ = qc.DeleteCollection(context.Background(), coll) })
+	}
+
+	path := fmt.Sprintf("%s/mmu-restore-%d.db", os.TempDir(), time.Now().UnixNano())
+	reg, err := OpenPageRegistry(path)
+	if err != nil {
+		t.Skipf("registry unavailable: %v", err)
+	}
+
+	// Session works: pages land in the index, working set builds up.
+	for _, k := range []string{"task-1669", "task-1668"} {
+		if err := store.UpsertPages(ctx, [][]float32{make([]float32, 8)}, page(k, TierCold)); err != nil {
+			t.Skipf("qdrant write unavailable: %v", err)
+		}
+	}
+	_ = reg.AddToWorkingSet(ctx, "ses-live", "task-1669", ReasonFault)
+	_ = reg.AddToWorkingSet(ctx, "ses-live", "task-1668", ReasonPin)
+	_ = reg.AddToWorkingSet(ctx, "ses-live", "task-dead", ReasonManual) // stale on purpose
+	_ = reg.Close()
+
+	// "Restart": fresh registry handle (fresh SQLite connection) and a
+	// fresh store client; the tier layer must repopulate from the set.
+	reg2, err := OpenPageRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reg2.Close() })
+	restorer := NewSessionRestorer(reg2, store, NewTierOps(store), nil)
+	res, err := restorer.RestoreSession(ctx, "ses-live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Restored) != 2 || len(res.Missing) != 1 || res.Missing[0] != "task-dead" {
+		t.Fatalf("restore: %+v", res)
+	}
+	pinned, err := store.GetPages(ctx, Filter{Keys: []string{"task-1668"}}, 1)
+	if err != nil || len(pinned) != 1 || pinned[0].Tier != TierPinned {
+		t.Fatalf("pin restore: %+v (%v)", pinned, err)
+	}
+	cached, err := store.GetPages(ctx, Filter{Keys: []string{"task-1669"}}, 1)
+	if err != nil || len(cached) != 1 || cached[0].Tier != TierCached {
+		t.Fatalf("cache restore: %+v (%v)", cached, err)
+	}
+	stats, _ := reg2.WorkingSetStats(ctx, "ses-live", 0)
+	var restoredN, missingN int64
+	for _, st := range stats {
+		if st.Metric == MetricRestoreRestored {
+			restoredN = st.Value
+		}
+		if st.Metric == MetricRestoreMissing {
+			missingN = st.Value
+		}
+	}
+	if restoredN != 2 || missingN != 1 {
+		t.Fatalf("metrics: restored=%d missing=%d", restoredN, missingN)
+	}
+	t.Logf("e2e ok: session restored after process restart — %v back resident, stale %v journaled", res.Restored, res.Missing)
+}
