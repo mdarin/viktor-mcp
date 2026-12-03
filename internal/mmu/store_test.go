@@ -75,6 +75,22 @@ func (f *fakeStore) DeletePoints(_ context.Context, _ string, ids []uint64) erro
 	return f.record("DeletePoints")
 }
 
+func (f *fakeStore) SetPayload(_ context.Context, _ string, payload map[string]any, ids []uint64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, id := range ids {
+		p, ok := f.points[id]
+		if !ok {
+			continue
+		}
+		for k, v := range payload {
+			p.Payload[k] = v
+		}
+		f.points[id] = p
+	}
+	return f.record("SetPayload")
+}
+
 func (f *fakeStore) ScrollByFilter(_ context.Context, _ string, filter *memory.SearchFilter, limit int) ([]memory.Point, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -104,6 +120,31 @@ func (f *fakeStore) Count(_ context.Context, _ string) (int64, error) {
 func matchMust(f *memory.SearchFilter, payload map[string]any) bool {
 	if f == nil {
 		return true
+	}
+	for _, cond := range f.MustNot {
+		key, _ := cond["key"].(string)
+		m, _ := cond["match"].(map[string]any)
+		val, ok := m["value"]
+		if !ok {
+			continue
+		}
+		if got, inPayload := payload[key]; inPayload {
+			if s, isStr := got.(string); isStr && s == val.(string) {
+				return false // excluded by must_not
+			}
+			if g, isF := got.(float64); isF {
+				switch want := val.(type) {
+				case float64:
+					if g == want {
+						return false
+					}
+				case int64:
+					if g == float64(want) {
+						return false
+					}
+				}
+			}
+		}
 	}
 	for _, cond := range f.Must {
 		key, _ := cond["key"].(string)

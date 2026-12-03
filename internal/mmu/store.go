@@ -55,6 +55,7 @@ type qdrantStore interface {
 	CreatePayloadIndex(ctx context.Context, name, field, schema string) error
 	Upsert(ctx context.Context, name string, points []memory.Point) error
 	DeletePoints(ctx context.Context, name string, ids []uint64) error
+	SetPayload(ctx context.Context, name string, payload map[string]any, ids []uint64) error
 	ScrollByFilter(ctx context.Context, name string, filter *memory.SearchFilter, limit int) ([]memory.Point, error)
 	Count(ctx context.Context, name string) (int64, error)
 }

@@ -218,9 +218,10 @@ func (c *QdrantClient) ScrollAll(ctx context.Context, name string) ([]Point, err
 }
 
 // SearchFilter is a Qdrant filter over point payloads (exported for
-// reuse by the semantic verifier).
+// reuse by the semantic verifier and the mmu layer).
 type SearchFilter struct {
-	Must []map[string]any `json:"must,omitempty"`
+	Must    []map[string]any `json:"must,omitempty"`
+	MustNot []map[string]any `json:"must_not,omitempty"`
 }
 
 type searchBody struct {
@@ -283,4 +284,16 @@ func (c *QdrantClient) ScrollByFilter(ctx context.Context, name string, filter *
 // layer lifecycle).
 func (c *QdrantClient) DeleteCollection(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodDelete, "/collections/"+name, nil, nil)
+}
+
+// SetPayload merges the payload fields into the given points (wait=true
+// so tier transitions are durable when the call returns). This is the
+// mmu tier mechanism: a promote/evict is a payload update, not a point
+// move (ADR 0005).
+func (c *QdrantClient) SetPayload(ctx context.Context, name string, payload map[string]any, ids []uint64) error {
+	if len(ids) == 0 || len(payload) == 0 {
+		return nil
+	}
+	body := map[string]any{"payload": payload, "points": ids}
+	return c.do(ctx, http.MethodPost, "/collections/"+name+"/points/payload?wait=true", body, nil)
 }

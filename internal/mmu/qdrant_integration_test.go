@@ -100,6 +100,41 @@ func TestMMUIntegrationUpsertGetDelete(t *testing.T) {
 	}
 }
 
+func TestMMUIntegrationTierTransitions(t *testing.T) {
+	url := mmuIntegrationURL(t)
+	s := newIntegStore(t, url)
+	ctx := context.Background()
+	vec := make([]float32, 8)
+	if err := s.UpsertPages(ctx, [][]float32{vec}, page("task-44", TierCold)); err != nil {
+		t.Skipf("qdrant unreachable: %v", err)
+	}
+	to := NewTierOps(s)
+	if err := to.Promote(ctx, "task-44", TierPinned); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetPages(ctx, Filter{Tier: TierPinned}, 0)
+	if err != nil || len(got) != 1 || got[0].Key != "task-44" {
+		t.Fatalf("promoted page not found by tier filter: %d (%v)", len(got), err)
+	}
+	if err := to.Evict(ctx, "task-44"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetPages(ctx, Filter{Tier: TierPinned}, 0)
+	if len(got) != 0 {
+		t.Fatalf("evicted page still pinned: %d", len(got))
+	}
+	cands, err := to.EvictionCandidates(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands) != 1 || cands[0].Key != "task-44" {
+		t.Fatalf("eviction candidates after evict: %+v", cands)
+	}
+	if c := to.Counters()["pinned->cold"]; c != 1 {
+		t.Fatalf("counters: %v", to.Counters())
+	}
+}
+
 func TestMMUIntegrationDimMismatchFailFast(t *testing.T) {
 	url := mmuIntegrationURL(t)
 	coll := fmt.Sprintf("viktor_mmu_it_dim_%d", time.Now().UnixNano())
