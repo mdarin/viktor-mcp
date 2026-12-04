@@ -16,7 +16,7 @@ AI-агента. Это уже не тонкий клиент и не дроп-�
 
 Что делает viktor поверх «голого» трекера:
 
-- **Полный CRUD трекера** — 110 tools: задачи, проекты, комментарии, метки,
+- **Полный CRUD трекера** — 115 tools: задачи, проекты, комментарии, метки,
   канбан, вью, команды, шаринг, handoff-очередь (assignment queue).
 - **Детерминированный скоринг дня (`today_*`)** — ранжирование и кластеризация
   открытых задач по интентам с объяснимой why-трассой; настраиваемые веса;
@@ -29,6 +29,11 @@ AI-агента. Это уже не тонкий клиент и не дроп-�
 - **Семантическая память проектов** — Qdrant-индекс задач, комментариев,
   коммитов и файлов репо; гибридный поиск (точный + векторный), repo-scoped
   фильтрация, orphan-чистка и full-rescan через `doctor`; CLI `viktor memory`.
+- **Семантический MMU** — memory-подобный слой сессий агента (ADR 0005):
+  страницы в Qdrant с tier'ами, fault-детекция с журналом в трекере,
+  working set с витриной в Vikunja, prefetch по графу зависимостей задач,
+  two-stage гибридный поиск (`mmu_search`) и детерминированная модель
+  стоимости восстановления страниц. См. [раздел ниже](#семантический-mmu-adr-0005).
 - **Устойчивость** — offline shadow-mode (append-only журнал операций +
   локальное зеркало, авто-replay при возврате связи), ретраи/rate-limit в
   клиенте, честные деградации вместо падений.
@@ -43,9 +48,13 @@ cmd/viktor/          точка входа: stdio MCP-сервер + CLI (memory
 internal/config/     конфигурация: env + JSON-файл, multi-instance, секреты
 internal/client/     REST-клиент Vikunja (auth, ретраи, rate-limit, читаемые ошибки, пагинация, NullTime)
 internal/scoring/    детерминированный scoring-движок (веса today_*, defer-политика, goals-вектор; без LLM)
-internal/tools/      реестр MCP-инструментов: имя → схема → handler (110 namespaced)
+internal/tools/      реестр MCP-инструментов: имя → схема → handler (115 namespaced)
 internal/fsmstate/   FSM карточек (claim/submit/verify, idempotent request_id)
 internal/memory/     семантическая память: Qdrant-индексатор, doctor, ghost-свит
+internal/mmu/        семантический MMU сессий: страницы, tiers, faults, prefetch, translator (ADR 0005)
+internal/history/    BM25-индекс истории задач (ParadeDB pg_search, ILIKE-fallback)
+internal/reflection/ журнал рефлексии на PostgreSQL
+internal/syncd/      демон периодических синхов memory+history
 internal/shadow/     offline shadow-режим: append-only журнал + зеркало + replay
 internal/verifier/   семантическая верификация git-диффа против задачи
 internal/watchdog/   детект stalled in_progress-задач
@@ -92,7 +101,7 @@ printf '%s\n%s\n%s\n' \
   | VIKUNJA_URL=http://localhost:13456 VIKUNJA_TOKEN=tk_... ./bin/viktor
 ```
 
-Вторая строка ответа — 94 инструмента.
+Вторая строка ответа — 115 инструментов.
 
 ## Конфигурация
 
@@ -337,6 +346,48 @@ Env-сокращение `VIKTOR_BOT_NAME`/`VIKTOR_BOT_TOKEN` (алиасы
    task_id, печатает сирот по chunk_type с примерами payload; удаление
    — только с `-prune` (по умолчанию dry run): `viktor memory doctor -prune`.
 
+## Семантический MMU (ADR 0005)
+
+MMU (memory management unit) — сессионный слой над трекером: то, с чем
+агент работает прямо сейчас, живёт в Qdrant как **страницы**, а долгая
+память осталась в `internal/memory` (неизменяемая проекция — MMU не
+пишет в неё и не читает, только структурные интерфейсы).
+
+- **Страницы и tiers** — `internal/mmu`: страница (`task-<id>`,
+  `tool-…`, thought) в собственной Qdrant-коллекции; tier
+  (`pinned`/`cached`/`cold`) — payload-поле, отдельные коллекции не
+  нужны; tier-операции promote/evict с кандидатами по стоимости
+  (`recovery_cost = base[source] × (1 + runes/4000)`, детерминированная
+  эвристика, first-write-wins).
+- **Fault-детекция** — повторный запрос вытесненной страницы перехватывается
+  в реестре инструментов: fault журналируется в выделенный проект Vikunja
+  («viktor-mmu-faults»), дорогие страницы auto-pinned. Деградация — по
+  паттерну `{supported:false}`/no-op, путь вызова инструментов не падает.
+- **Working set + витрина** — источник истины — локальный SQLite
+  (`internal/mmu/workingset.go`); витрина синхронизируется в задачу
+  проекта «viktor-mmu-workingset» (merge-sync). `SessionRestore`
+  возвращает set и tiers после «перезапуска процесса» без реконструкции
+  диалога.
+- **Prefetch по графу задач** — обход blocking/blocked-связей на 2
+  уровня (детерминированный, с why-трассами) подсказывает страницы
+  заблокированных задач; полезность prefetch считается по журналу
+  решений против access log (окно k шагов) и видна в `mmu_status`
+  (`hit_rate_contribution`).
+- **Two-stage поиск** — `mmu_search`: RRF-слияние лексической половины
+  (history BM25) и векторной (memory semantics) в Go → candidate set →
+  точный запрос по ключам в Qdrant; TLB-кэш трансляций (TTL 30s, cap
+  128); деградация по половинам. На golden-наборе two-stage бьёт чистый
+  векторный канал (hit@1 0.92 vs 0.67) — `docs/MMU-ACCURACY.md`.
+- **Политики замещения** — воспроизводимый harness траекторий
+  (`internal/mmu/harness.go`, фиксированные сиды): LRU, GDSF, cost-aware,
+  predictor+cost. Эксперимент (docs/SEMANTIC-MMU-RESULTS.md): предсказание
+  по графу задач окупается на лаговых траекториях (+12 п.п. hit rate
+  против cost-aware), политика по умолчанию — predictor+cost; горячая
+  коллекция не нужна (payload-фильтры достаточны).
+
+Все 20 карточек темы (MMU-0…MMU-6.4) закрыты; live e2e против реального
+Qdrant и Vikunja — зелёные (`go test ./internal/mmu -run TestLiveE2E`).
+
 ## Подключение как MCP-сервер
 
 Пример для [opencode](https://opencode.ai) (`~/.config/opencode/opencode.json`):
@@ -381,7 +432,7 @@ Env-сокращение `VIKTOR_BOT_NAME`/`VIKTOR_BOT_TOKEN` (алиасы
 
 ## Tool surface
 
-94 namespaced-инструмента — полный перенос upstream `main` (`task_*`, `project_*`, `today_*`, `batch_*`, `kanban_*`, `view_*`, `label_*`, `comment_*`, `teams_*`, `search_*`, `instance_*`, `ctx_*`, `config_*`, `cal_add_event`, `assign_*`, `triage_*`) + `task_batch_get` (конкурентные чтения) и `project_share_team` (шаринг на команды).
+115 namespaced-инструментов — полный перенос upstream `main` (`task_*`, `project_*`, `today_*`, `batch_*`, `kanban_*`, `view_*`, `label_*`, `comment_*`, `teams_*`, `search_*`, `instance_*`, `ctx_*`, `config_*`, `cal_add_event`, `assign_*`, `triage_*`) + `task_batch_get` (конкурентные чтения), `project_share_team` (шаринг на команды), группа памяти (`memory_*`, `search_hybrid`, `search_history`) и MMU (`mmu_status`, `mmu_search`).
 
 Golden-тест фиксирует снапшот сёрфейса (`internal/tools/testdata/golden.json`) и падает при любом дрейфе; обновление после намеренного изменения:
 
@@ -642,15 +693,19 @@ ParadeDB (`deploy/paradedb-init/01_search_history.sql`); Go-стор держи�
 
 ## Статус
 
-Актуальный релиз: **v0.9.0** (Go, 113 tools, unit + golden + surface-check +
-live-тесты против реального Vikunja v2.7.1).
+Актуальный релиз: **v0.9.3** (Go, 115 tools, unit + golden + surface-check +
+live-тесты против реального Vikunja v2.7.1 и Qdrant).
 
 Пройдено и в бою: полный перенос апстрима; multi-instance; shadow-offline;
 FSM-жизненный цикл с верификацией диффов; семантическая память (hybrid,
-repo-scoped, doctor/full-rescan/ghost-свит); детерминированный скоринг дня с
-defer-таксономией, эскалацией и непрерывными целями (goals-маркер). Ближайшие
-шаги — журнал рефлексии в PostgreSQL (card #853) и аудит гигиены трекера
-(card #855).
+repo-scoped, doctor/full-rescan/ghost-свит); BM25-история (ParadeDB) и
+`syncd`; детерминированный скоринг дня с defer-таксономией, эскалацией и
+непрерывными целями (goals-маркер); журнал рефлексии в PostgreSQL;
+семантический MMU сессий — страницы/tiers, fault-детекция, working set,
+prefetch по графу задач, two-stage поиск с экспериментально
+подтверждённой точностью (docs/SEMANTIC-MMU-RESULTS.md). Ближайшие шаги —
+bot-идентичность агентов (card #616, ждёт апгрейда инстанса) и живой
+A/B политик замещения по `hit_rate_contribution` из рабочих сессий.
 
 ## Лицензия
 
