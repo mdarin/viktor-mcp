@@ -46,8 +46,8 @@ func TestBuildE2EToolsList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 114 {
-		t.Errorf("tools/list = %d, want 114", len(res.Tools))
+	if len(res.Tools) != 115 {
+		t.Errorf("tools/list = %d, want 115", len(res.Tools))
 	}
 	names := map[string]bool{}
 	raw, _ := json.Marshal(res.Tools)

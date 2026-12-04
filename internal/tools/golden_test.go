@@ -14,7 +14,7 @@ import (
 
 var updateSnapshot = flag.Bool("update-snapshot", false, "rewrite testdata/golden.json")
 
-const expectedToolCount = 113
+const expectedToolCount = 115
 
 func newTestServer(t *testing.T) *mcp.Server {
 	t.Helper()
