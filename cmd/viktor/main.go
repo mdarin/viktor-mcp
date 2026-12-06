@@ -59,6 +59,9 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "service":
+			runService(os.Args[2:])
+			return
 		case "version", "--version":
 			fmt.Println("viktor", client.Version)
 			return
