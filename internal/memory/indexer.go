@@ -319,6 +319,13 @@ func (ix *Indexer) sync(ctx context.Context, full bool) (*Report, error) {
 			for _, p := range batch {
 				ix.state.Hashes[p.chunk.Key] = hashText(p.chunk.Text)
 			}
+			// Checkpoint after every successful batch (card #8): a tick
+			// that fails later must not lose already-embedded work — the
+			// next tick skips persisted hashes instead of re-embedding
+			// the whole backlog (CPU embedder is slow, connections die).
+			if err := ix.state.save(ix.statePath); err != nil {
+				return nil, fmt.Errorf("memory: save state: %w", err)
+			}
 			start = end
 		}
 	}
