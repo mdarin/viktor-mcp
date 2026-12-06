@@ -22,7 +22,8 @@ param(
     [string]$RepoRoot = $env:USERPROFILE,
     [string]$LogPath = "$env:USERPROFILE\viktor-syncd.log",
     [string]$DataDir = "$env:ProgramData\viktor-syncd",
-    [string]$ServiceName = "viktor-syncd"
+    [string]$ServiceName = "viktor-syncd",
+    [switch]$DebugStacks
 )
 
 $ErrorActionPreference = "Stop"
@@ -60,6 +61,7 @@ if ($existing) {
 
 $bin = '"{0}" service -config "{1}" -state-home "{2}" -repo "{3}" -log-file "{4}" -interval 15m -full-interval 24h' -f `
     $BinaryPath, "$DataDir\config.json", $StateHome, $RepoRoot, $LogPath
+if ($DebugStacks) { $bin += ' -debug-stacks' }
 New-Service -Name $ServiceName -BinaryPathName $bin -StartupType Automatic `
     -DisplayName "viktor syncd (memory+history)" `
     -Description "viktor memory+history sync daemon; shares the installing user's config/state" | Out-Null

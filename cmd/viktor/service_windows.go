@@ -29,6 +29,7 @@ func runService(args []string) {
 	stateHome := fs.String("state-home", "", "XDG_STATE_HOME override (share the installing user's state and locks)")
 	repo := fs.String("repo", "", "memory file-scan root (sets VIKTOR_MEMORY_GIT_REPO)")
 	logFile := fs.String("log-file", "", "log file path (a service has no console; without this flag logs are discarded)")
+	debugStacks := fs.Bool("debug-stacks", false, "dump all goroutine stacks to the log every 30s (diagnosing hung ticks)")
 	interval := fs.Duration("interval", 15*time.Minute, "delta tick interval")
 	fullInterval := fs.Duration("full-interval", 24*time.Hour, "full rescan cadence")
 	instance := fs.String("instance", "", "tracker instance name (default: config default)")
@@ -44,6 +45,9 @@ func runService(args []string) {
 	}
 	if *repo != "" {
 		os.Setenv("VIKTOR_MEMORY_GIT_REPO", *repo)
+	}
+	if *debugStacks {
+		os.Setenv("VIKTOR_DEBUG_STACKS", "1")
 	}
 
 	// A service has no console: capture the tick JSON (stdout) and the

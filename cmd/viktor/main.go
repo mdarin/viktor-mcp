@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -630,6 +631,19 @@ func (h historySyncer) Sync(ctx context.Context, full bool) (map[string]any, err
 // (flock on the state file) keeps two parallel syncd from interleaving.
 func runSyncd(ctx context.Context, args []string) error {
 	loadDotenv(".env")
+	// VIKTOR_DEBUG_STACKS=1: periodic all-goroutine dumps to stderr for
+	// diagnosing hung ticks (card #7 incident: a blocked call is invisible
+	// from the outside — CPU frozen, connections idle).
+	if os.Getenv("VIKTOR_DEBUG_STACKS") != "" {
+		go func() {
+			buf := make([]byte, 1<<20)
+			for {
+				n := runtime.Stack(buf, true)
+				log.Printf("=== goroutine dump ===\n%s", buf[:n])
+				time.Sleep(30 * time.Second)
+			}
+		}()
+	}
 	fs := flag.NewFlagSet("syncd", flag.ContinueOnError)
 	once := fs.Bool("once", false, "run one tick of both indexes and exit")
 	full := fs.Bool("full", false, "with -once: force a full rescan (ghost cleanup)")
