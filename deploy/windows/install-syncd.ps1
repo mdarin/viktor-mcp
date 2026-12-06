@@ -3,16 +3,21 @@
 #
 # Usage (PowerShell, any working directory):
 #   powershell -ExecutionPolicy Bypass -File deploy\windows\install-syncd.ps1 `
-#     -BinaryPath "$env:USERPROFILE\.local\bin\viktor.exe" `
-#     -WorkingDirectory "C:\path\to\viktor\repo"
+#     -BinaryPath "$env:USERPROFILE\viktor-mcp\viktor.exe" `
+#     -WorkingDirectory "C:\Users\User"
 #
-# The .env with memory/history sections is loaded from -WorkingDirectory.
+# Config: VIKUNJA_CONFIG or %AppData%\viktor\config.json; a .env in
+# -WorkingDirectory (if present) overrides via environment.
+# -WorkingDirectory is ALSO the memory file-scan root (GitRepo fallback =
+# cwd), and the full-sync ghost cleanup deletes file chunks outside it —
+# choose the scope deliberately (narrowing drops the existing file index).
 # Logs: %USERPROFILE%\viktor-syncd.log (stdout+stderr, appended).
 param(
     [Parameter(Mandatory = $true)][string]$BinaryPath,
     [Parameter(Mandatory = $false)][string]$WorkingDirectory = (Get-Location).Path,
     [string]$Interval = "15m",
-    [string]$FullInterval = "24h"
+    [string]$FullInterval = "24h",
+    [int]$StartupDelaySeconds = 60
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,8 +25,9 @@ $ErrorActionPreference = "Stop"
 if (-not (Test-Path $BinaryPath)) {
     throw "binary not found: $BinaryPath (build with: go build -o viktor.exe ./cmd/viktor)"
 }
-if (-not (Test-Path (Join-Path $WorkingDirectory ".env"))) {
-    Write-Warning "no .env in $WorkingDirectory — syncd will run with both indexes disabled"
+$defaultCfg = Join-Path $env:AppData "viktor\config.json"
+if (-not (Test-Path (Join-Path $WorkingDirectory ".env")) -and -not (Test-Path $defaultCfg)) {
+    Write-Warning "no .env in $WorkingDirectory and no $defaultCfg — syncd will run with both indexes disabled"
 }
 
 # cmd.exe wrapper captures stdout+stderr into a log file; a plain
@@ -30,6 +36,12 @@ $action = New-ScheduledTaskAction -Execute "cmd.exe" `
     -Argument "/c `"$BinaryPath`" syncd -interval $Interval -full-interval $FullInterval >> `"$env:USERPROFILE\viktor-syncd.log`" 2>&1" `
     -WorkingDirectory $WorkingDirectory
 $trigger = New-ScheduledTaskTrigger -AtLogOn
+# Delay the logon start: the first tick is a FULL rescan and needs the
+# cluster tunnel (warp-bridge service) up; at early logon it may still be
+# establishing. Ticks never fail the loop, but a clean first sync is nicer.
+if ($StartupDelaySeconds -gt 0) {
+    $trigger.Delay = "PT${StartupDelaySeconds}S"
+}
 $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `
