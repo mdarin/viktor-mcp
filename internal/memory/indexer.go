@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -91,6 +92,14 @@ func nextBatchEnd(texts []string, start int) int {
 		end++
 	}
 	return end
+}
+
+func totalChars(texts []string) int {
+	n := 0
+	for _, t := range texts {
+		n += len(t)
+	}
+	return n
 }
 
 // reflectionBatch is the journal page size; a short page ends the
@@ -301,9 +310,18 @@ func (ix *Indexer) sync(ctx context.Context, full bool) (*Report, error) {
 		for start := 0; start < len(pendingUpserts); {
 			end := nextBatchEnd(texts, start)
 			batch := pendingUpserts[start:end]
+			debug := os.Getenv("VIKTOR_DEBUG_STACKS") != ""
+			var t0 time.Time
+			if debug {
+				t0 = time.Now()
+				fmt.Fprintf(os.Stderr, "memory: embed batch [%d:%d] start (%d chars)\n", start, end, totalChars(texts[start:end]))
+			}
 			vectors, err := ix.embedder.Embed(ctx, ix.cfg.EmbedModel, texts[start:end])
 			if err != nil {
 				return nil, fmt.Errorf("memory: embed: %w", err)
+			}
+			if debug {
+				fmt.Fprintf(os.Stderr, "memory: embed batch [%d:%d] done in %s\n", start, end, time.Since(t0).Round(time.Millisecond))
 			}
 			points := make([]Point, len(batch))
 			for i, p := range batch {
@@ -325,6 +343,9 @@ func (ix *Indexer) sync(ctx context.Context, full bool) (*Report, error) {
 			// the whole backlog (CPU embedder is slow, connections die).
 			if err := ix.state.save(ix.statePath); err != nil {
 				return nil, fmt.Errorf("memory: save state: %w", err)
+			}
+			if debug {
+				fmt.Fprintf(os.Stderr, "memory: batch [%d:%d] checkpointed (%d hashes total)\n", start, end, len(ix.state.Hashes))
 			}
 			start = end
 		}
