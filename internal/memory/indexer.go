@@ -71,6 +71,28 @@ func NewIndexer(cfg Config, source TaskSource, embedder Embedder, store VectorSt
 
 const embedBatch = 32
 
+// embedBatchChars caps the total text volume of one embed batch: 32 long
+// chunks (up to 4000 chars each) exceed the embedder HTTP timeout on a
+// CPU-only Ollama, aborting every sync before state could be saved
+// (card #8 incident 2026-12-06). Short chunks still batch up to embedBatch.
+const embedBatchChars = 16000
+
+// nextBatchEnd returns the end of the next embed batch starting at start:
+// at most embedBatch items and at most embedBatchChars total bytes, but
+// always at least one item (an oversized chunk goes alone).
+func nextBatchEnd(texts []string, start int) int {
+	end, total := start, 0
+	for end < len(texts) && end-start < embedBatch {
+		n := len(texts[end])
+		if end > start && total+n > embedBatchChars {
+			break
+		}
+		total += n
+		end++
+	}
+	return end
+}
+
 // reflectionBatch is the journal page size; a short page ends the
 // reflection loop (card #853).
 const reflectionBatch = 200
@@ -272,17 +294,14 @@ func (ix *Indexer) sync(ctx context.Context, full bool) (*Report, error) {
 		if err := ix.ensureCollection(ctx, pendingUpserts[0].chunk.Text); err != nil {
 			return nil, err
 		}
-		for start := 0; start < len(pendingUpserts); start += embedBatch {
-			end := start + embedBatch
-			if end > len(pendingUpserts) {
-				end = len(pendingUpserts)
-			}
+		texts := make([]string, len(pendingUpserts))
+		for i, p := range pendingUpserts {
+			texts[i] = p.chunk.Text
+		}
+		for start := 0; start < len(pendingUpserts); {
+			end := nextBatchEnd(texts, start)
 			batch := pendingUpserts[start:end]
-			texts := make([]string, len(batch))
-			for i, p := range batch {
-				texts[i] = p.chunk.Text
-			}
-			vectors, err := ix.embedder.Embed(ctx, ix.cfg.EmbedModel, texts)
+			vectors, err := ix.embedder.Embed(ctx, ix.cfg.EmbedModel, texts[start:end])
 			if err != nil {
 				return nil, fmt.Errorf("memory: embed: %w", err)
 			}
@@ -300,6 +319,7 @@ func (ix *Indexer) sync(ctx context.Context, full bool) (*Report, error) {
 			for _, p := range batch {
 				ix.state.Hashes[p.chunk.Key] = hashText(p.chunk.Text)
 			}
+			start = end
 		}
 	}
 

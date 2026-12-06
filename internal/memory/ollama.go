@@ -22,11 +22,14 @@ type OllamaClient struct {
 	http    *http.Client
 }
 
-// NewOllama creates an Ollama client.
+// NewOllama creates an Ollama client. The timeout is generous: on a
+// CPU-only host (SIERRA, bge-m3) one batch of long chunks can take
+// minutes — a tighter deadline aborted every memory sync before the
+// state could be saved (card #8 incident 2026-12-06).
 func NewOllama(baseURL string) *OllamaClient {
 	return &OllamaClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		http:    &http.Client{Timeout: 120 * time.Second},
+		http:    &http.Client{Timeout: 300 * time.Second},
 	}
 }
 
