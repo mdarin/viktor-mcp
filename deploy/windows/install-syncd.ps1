@@ -34,9 +34,13 @@ if (-not (Test-Path (Join-Path $WorkingDirectory ".env")) -and -not (Test-Path $
 }
 
 # cmd.exe wrapper captures stdout+stderr into a log file; a plain
-# scheduled task discards console output.
+# scheduled task discards console output. The whole /c payload is wrapped
+# in an extra outer quote pair: cmd strips the first and last quote when
+# special chars (>>, &) are present, so without the wrapper the inner
+# quotes around the exe and the log path get mangled (observed: task exit
+# 1, no log file created).
 $action = New-ScheduledTaskAction -Execute "cmd.exe" `
-    -Argument "/c `"$BinaryPath`" syncd -interval $Interval -full-interval $FullInterval >> `"$env:USERPROFILE\viktor-syncd.log`" 2>&1" `
+    -Argument "/c `"`"$BinaryPath`" syncd -interval $Interval -full-interval $FullInterval >> `"$env:USERPROFILE\viktor-syncd.log`" 2>&1`"" `
     -WorkingDirectory $WorkingDirectory
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 # Delay the logon start: the first tick is a FULL rescan and needs the
