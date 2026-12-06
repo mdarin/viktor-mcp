@@ -639,7 +639,10 @@ func runSyncd(ctx context.Context, args []string) error {
 			buf := make([]byte, 1<<20)
 			for {
 				n := runtime.Stack(buf, true)
-				log.Printf("=== goroutine dump ===\n%s", buf[:n])
+				// Write to os.Stderr directly: the standard log default
+				// logger captured the original stderr at init, before the
+				// service mode reassigns it to the log file.
+				fmt.Fprintf(os.Stderr, "=== goroutine dump ===\n%s\n", buf[:n])
 				time.Sleep(30 * time.Second)
 			}
 		}()
