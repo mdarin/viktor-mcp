@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"time"
 
 	"viktor/internal/platform"
 )
@@ -55,7 +56,18 @@ func (s *syncState) save(path string) error {
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	// Windows: antivirus/indexer briefly holds a freshly created file
+	// open, so MoveFileEx over an existing target can fail with Access
+	// denied right after a checkpoint save (card #8). Retry the rename
+	// for up to ~1s before giving up; the write itself is already durable.
+	var rerr error
+	for i := 0; i < 20; i++ {
+		if rerr = os.Rename(tmp, path); rerr == nil {
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return rerr
 }
 
 // DefaultStateRoot returns the memory state root (platform state dir,

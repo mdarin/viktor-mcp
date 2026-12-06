@@ -8,11 +8,14 @@ import (
 	"testing"
 )
 
-// failBatchEmbedder падает на n-м не-probe вызове Embed (1-based).
+// failBatchEmbedder падает на n-м не-probe вызове Embed (1-based);
+// successTexts считает тексты успешных вызовов — контроль того, какие
+// чанки реально ушли в эмбеддер.
 type failBatchEmbedder struct {
 	fakeEmbedder
-	failOn int
-	n      int
+	failOn       int
+	n            int
+	successTexts int
 }
 
 func (e *failBatchEmbedder) Embed(ctx context.Context, model string, texts []string) ([][]float32, error) {
@@ -23,6 +26,7 @@ func (e *failBatchEmbedder) Embed(ctx context.Context, model string, texts []str
 	if e.n == e.failOn {
 		return nil, errors.New("embed boom")
 	}
+	e.successTexts += len(texts)
 	out := make([][]float32, len(texts))
 	for i := range texts {
 		out[i] = make([]float32, e.dim)
@@ -53,6 +57,9 @@ func TestSync_CheckpointsHashesAfterEachBatch(t *testing.T) {
 	if _, err := ix.Sync(context.Background()); err == nil {
 		t.Fatal("Sync должен был упасть на втором батче")
 	}
+	if emb.successTexts != 4 {
+		t.Fatalf("до падения проэмбеджено %d текстов, want 4 (первый батч)", emb.successTexts)
+	}
 
 	// Первый батч (4 чанка по ~3900 симв. = 15600 <= 16000) зачекпойнен.
 	state, err := loadState(sp)
@@ -77,5 +84,8 @@ func TestSync_CheckpointsHashesAfterEachBatch(t *testing.T) {
 	}
 	if rep.Upserted != 5 {
 		t.Fatalf("повторный тик проэмбеддил %d, want 5 (9 - 4 сохранённых)", rep.Upserted)
+	}
+	if emb.successTexts != 9 {
+		t.Fatalf("всего проэмбеджено %d текстов, want 9 — сохранённые чанки не должны эмбеддиться повторно", emb.successTexts)
 	}
 }
