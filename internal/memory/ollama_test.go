@@ -32,6 +32,17 @@ func TestOllama_DefaultTimeoutPinned(t *testing.T) {
 	}
 }
 
+// Keep-alive выключен: из LocalSystem-службы повторное использование
+// idle-соединения умирало mid-batch (wsarecv), свежее соединение всегда
+// работало (наблюдалось 2026-12-06). Каждый батч — новое соединение.
+func TestOllama_DisableKeepAlives(t *testing.T) {
+	c := NewOllama("http://unused")
+	tr, ok := c.http.Transport.(*http.Transport)
+	if !ok || !tr.DisableKeepAlives {
+		t.Fatal("Ollama-клиент должен использовать свежие соединения (DisableKeepAlives)")
+	}
+}
+
 // Зависший сервер: Embed обязан завершиться ошибкой за конечное время,
 // а не висеть (однозначный контроль взаимодействия при мёртвом соединении).
 func TestOllama_HungServerBoundedByTimeout(t *testing.T) {

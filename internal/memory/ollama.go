@@ -26,10 +26,18 @@ type OllamaClient struct {
 // CPU-only host (SIERRA, bge-m3) one batch of long chunks can take
 // minutes — a tighter deadline aborted every memory sync before the
 // state could be saved (card #8 incident 2026-12-06).
+// Keep-alives are disabled: from the LocalSystem service the FIRST
+// request on a fresh connection always succeeds, while a reused idle
+// connection dies mid-batch (wsarecv timeout, observed repeatedly on
+// 2026-12-06); user processes reuse connections fine. A fresh TCP
+// connection per batch costs ~ms on LAN and sidesteps the death pattern.
 func NewOllama(baseURL string) *OllamaClient {
 	return &OllamaClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		http:    &http.Client{Timeout: 300 * time.Second},
+		http: &http.Client{
+			Timeout:   300 * time.Second,
+			Transport: &http.Transport{DisableKeepAlives: true},
+		},
 	}
 }
 
