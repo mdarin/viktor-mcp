@@ -18,10 +18,11 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-// pgx stdlib registers the "pgx" database/sql driver used by PG.
-_ "github.com/jackc/pgx/v5/stdlib" //nolint:revive // driver side-effect import
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // Record is one reflection entry: how a goal conflict was resolved.
@@ -53,6 +54,12 @@ type Config struct {
 	// Repo stamps records with the repo they belong to (card #843
 	// convention); optional.
 	Repo string
+	// ConnectTimeout bounds connection establishment (default 10s);
+	// QueryTimeout bounds one store call client-side (default 30s).
+	// Without them a half-dead connection (lost response in an SSH
+	// tunnel) hangs the caller forever — card #7 incident 2026-12-06.
+	ConnectTimeout time.Duration
+	QueryTimeout   time.Duration
 }
 
 // ErrUnavailable reports the database is down; tools map it to
@@ -110,19 +117,39 @@ type PG struct {
 	repo   string
 	once   sync.Once
 	schema error
+	// queryTimeout bounds every store call client-side (card #7).
+	queryTimeout time.Duration
 }
 
-// NewPG builds the store. sql.Open is lazy — a bad DSN or a down
-// database surfaces on first use as a classifiable error.
+// NewPG builds the store. Connections are lazy — a bad DSN or a down
+// database surfaces on first use as a classifiable error. Connect and
+// per-call deadlines are bounded (card #7).
 func NewPG(cfg Config) (*PG, error) {
 	if cfg.PGDSN == "" {
 		return nil, errors.New("reflection: pg_dsn is required")
 	}
-	db, err := sql.Open("pgx", cfg.PGDSN)
+	pcfg, err := pgx.ParseConfig(cfg.PGDSN)
 	if err != nil {
-		return nil, fmt.Errorf("reflection: open: %w", err)
+		return nil, fmt.Errorf("reflection: parse dsn: %w", err)
 	}
-	return &PG{db: db, repo: cfg.Repo}, nil
+	if pcfg.ConnectTimeout == 0 {
+		ct := cfg.ConnectTimeout
+		if ct <= 0 {
+			ct = 10 * time.Second
+		}
+		pcfg.ConnectTimeout = ct
+	}
+	qt := cfg.QueryTimeout
+	if qt <= 0 {
+		qt = 30 * time.Second
+	}
+	return &PG{db: sql.OpenDB(stdlib.GetConnector(*pcfg)), repo: cfg.Repo, queryTimeout: qt}, nil
+}
+
+// withTimeout bounds one store call; every public method wraps its ctx
+// so no query can wait on a dead connection longer than queryTimeout.
+func (p *PG) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, p.queryTimeout)
 }
 
 const schemaSQL = `
@@ -151,6 +178,8 @@ func (p *PG) ensureSchema(ctx context.Context) error {
 }
 
 func (p *PG) Log(ctx context.Context, r Record) (int64, error) {
+	ctx, cancel := p.withTimeout(ctx)
+	defer cancel()
 	if err := p.ensureSchema(ctx); err != nil {
 		return 0, ClassifyUnavailable(err)
 	}
@@ -180,6 +209,8 @@ func (p *PG) Log(ctx context.Context, r Record) (int64, error) {
 }
 
 func (p *PG) List(ctx context.Context, taskID int64, limit int) ([]Record, error) {
+	ctx, cancel := p.withTimeout(ctx)
+	defer cancel()
 	if err := p.ensureSchema(ctx); err != nil {
 		return nil, ClassifyUnavailable(err)
 	}
@@ -230,6 +261,8 @@ func (p *PG) query(ctx context.Context, where string, args []any) ([]Record, err
 // Since reads records with id > afterID in ascending order — the
 // indexer feed (card #853: cursor by id, in the spirit of sync.json).
 func (p *PG) Since(ctx context.Context, afterID int64, limit int) ([]Record, error) {
+	ctx, cancel := p.withTimeout(ctx)
+	defer cancel()
 	if err := p.ensureSchema(ctx); err != nil {
 		return nil, ClassifyUnavailable(err)
 	}

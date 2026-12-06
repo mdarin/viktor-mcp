@@ -24,9 +24,11 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	_ "github.com/jackc/pgx/v5/stdlib" //nolint:revive // driver side-effect import
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // Kinds stored in the `kind` column. Free-form by design, but the sync
@@ -94,6 +96,12 @@ type Store interface {
 // configured" and the tool answers {supported:false}.
 type Config struct {
 	PGDSN string
+	// ConnectTimeout bounds connection establishment (default 10s).
+	// Without it a half-dead connection (e.g. a lost response inside an
+	// SSH tunnel) hangs the caller forever — card #7 incident 2026-12-06.
+	ConnectTimeout time.Duration
+	// QueryTimeout bounds one store call client-side (default 30s).
+	QueryTimeout time.Duration
 }
 
 // ErrUnavailable reports the database is down; the tool maps it to
@@ -152,19 +160,40 @@ type PG struct {
 	// bm25 reports whether the pg_search extension answered the probe;
 	// false → Search uses the ILIKE fallback.
 	bm25 bool
+	// queryTimeout bounds every store call client-side (card #7).
+	queryTimeout time.Duration
 }
 
-// NewPG builds the store. sql.Open is lazy — a bad DSN or a down
-// database surfaces on first use as a classifiable error.
+// NewPG builds the store. Connections are lazy — a bad DSN or a down
+// database surfaces on first use as a classifiable error. Both the
+// connect and the per-call deadlines are bounded (card #7): a lost
+// request/response in a tunnel must error out, not hang the daemon.
 func NewPG(cfg Config) (*PG, error) {
 	if cfg.PGDSN == "" {
 		return nil, errors.New("history: pg_dsn is required")
 	}
-	db, err := sql.Open("pgx", cfg.PGDSN)
+	pcfg, err := pgx.ParseConfig(cfg.PGDSN)
 	if err != nil {
-		return nil, fmt.Errorf("history: open: %w", err)
+		return nil, fmt.Errorf("history: parse dsn: %w", err)
 	}
-	return &PG{db: db}, nil
+	if pcfg.ConnectTimeout == 0 {
+		ct := cfg.ConnectTimeout
+		if ct <= 0 {
+			ct = 10 * time.Second
+		}
+		pcfg.ConnectTimeout = ct
+	}
+	qt := cfg.QueryTimeout
+	if qt <= 0 {
+		qt = 30 * time.Second
+	}
+	return &PG{db: sql.OpenDB(stdlib.GetConnector(*pcfg)), queryTimeout: qt}, nil
+}
+
+// withTimeout bounds one store call; every public method wraps its ctx
+// so no query can wait on a dead connection longer than queryTimeout.
+func (p *PG) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, p.queryTimeout)
 }
 
 // schemaSQL is idempotent and superset of the init-script table
@@ -220,6 +249,8 @@ func historyKey(d Doc) string {
 
 // ReplaceTask implements Store.
 func (p *PG) ReplaceTask(ctx context.Context, docs []Doc) error {
+	ctx, cancel := p.withTimeout(ctx)
+	defer cancel()
 	if err := p.ensureSchema(ctx); err != nil {
 		return ClassifyUnavailable(err)
 	}
@@ -265,6 +296,8 @@ func (p *PG) ReplaceTask(ctx context.Context, docs []Doc) error {
 
 // DeleteNotIn implements Store.
 func (p *PG) DeleteNotIn(ctx context.Context, instance string, taskIDs []int64) (int64, error) {
+	ctx, cancel := p.withTimeout(ctx)
+	defer cancel()
 	if err := p.ensureSchema(ctx); err != nil {
 		return 0, ClassifyUnavailable(err)
 	}
@@ -321,6 +354,8 @@ func filterWhere(q Query, args []any) ([]string, []any) {
 // ILIKE fallback otherwise (also when the BM25 query fails with an
 // undefined-function/undefined-object error — extension version drift).
 func (p *PG) Search(ctx context.Context, q Query) ([]Hit, string, error) {
+	ctx, cancel := p.withTimeout(ctx)
+	defer cancel()
 	if err := p.ensureSchema(ctx); err != nil {
 		return nil, "", ClassifyUnavailable(err)
 	}
@@ -401,6 +436,8 @@ func (p *PG) scan(ctx context.Context, query string, args []any) ([]Hit, error) 
 
 // Count implements Store.
 func (p *PG) Count(ctx context.Context, instance string) (int64, error) {
+	ctx, cancel := p.withTimeout(ctx)
+	defer cancel()
 	if err := p.ensureSchema(ctx); err != nil {
 		return 0, ClassifyUnavailable(err)
 	}
