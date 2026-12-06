@@ -1,5 +1,8 @@
-# Registers viktor syncd as a scheduled task that runs at user logon —
+# Registers viktor syncd as a scheduled task that runs at user logon -
 # the Windows equivalent of the macOS launchd agent (card #939).
+# Keep this file ASCII: PS 5.1 reads BOM-less scripts as ANSI, and UTF-8
+# em-dashes decode to smart quotes, which PowerShell treats as string
+# delimiters - the script stops parsing.
 #
 # Usage (PowerShell, any working directory):
 #   powershell -ExecutionPolicy Bypass -File deploy\windows\install-syncd.ps1 `
@@ -9,7 +12,7 @@
 # Config: VIKUNJA_CONFIG or %AppData%\viktor\config.json; a .env in
 # -WorkingDirectory (if present) overrides via environment.
 # -WorkingDirectory is ALSO the memory file-scan root (GitRepo fallback =
-# cwd), and the full-sync ghost cleanup deletes file chunks outside it —
+# cwd), and the full-sync ghost cleanup deletes file chunks outside it -
 # choose the scope deliberately (narrowing drops the existing file index).
 # Logs: %USERPROFILE%\viktor-syncd.log (stdout+stderr, appended).
 param(
@@ -27,7 +30,7 @@ if (-not (Test-Path $BinaryPath)) {
 }
 $defaultCfg = Join-Path $env:AppData "viktor\config.json"
 if (-not (Test-Path (Join-Path $WorkingDirectory ".env")) -and -not (Test-Path $defaultCfg)) {
-    Write-Warning "no .env in $WorkingDirectory and no $defaultCfg — syncd will run with both indexes disabled"
+    Write-Warning "no .env in $WorkingDirectory and no $defaultCfg - syncd will run with both indexes disabled"
 }
 
 # cmd.exe wrapper captures stdout+stderr into a log file; a plain
