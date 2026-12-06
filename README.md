@@ -200,6 +200,7 @@ viktor syncd -interval 5m -full-interval 6h
 viktor syncd -instance my-instance  # не default-инстанс
 viktor syncd -once                  # один тик обоих индексов и выход (cron-режим)
 viktor syncd -once -full            # то же с полным пересканированием (ночной cron)
+viktor service -log-file syncd.log  # Windows: запуск как службы (SCM), см. ниже
 ```
 
 Тик печатает JSON-отчёт в stdout (тот же формат, что у `memory sync` /
@@ -216,9 +217,40 @@ viktor syncd -once -full            # то же с полным перескан
   `KeepAlive` + перезапуск при падении);
 - Linux: `deploy/systemd/viktor-syncd.service` (user-unit,
   `Restart=on-failure`);
-- Windows: `deploy/windows/install-syncd.ps1` (Task Scheduler,
-  запуск при логоне, автоперезапуск, лог в
-  `%USERPROFILE%\viktor-syncd.log`):
+- Windows (рекомендуется): `deploy/windows/install-syncd-service.ps1` —
+  нативная Windows-служба `viktor-syncd` (подкоманда `viktor service`,
+  `golang.org/x/sys/windows/svc`): session 0, автозапуск при загрузке
+  (delayed-auto), авторестарт при сбоях (SCM recovery), graceful stop по
+  SCM Stop/Shutdown. Установка — в терминале **от администратора**, тем же
+  пользователем, чьи конфиг/state используются:
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File deploy\windows\install-syncd-service.ps1 `
+    -BinaryPath C:\path\to\viktor.exe
+  ```
+
+  Скрипт идемпотентен: копирует конфиг в
+  `%ProgramData%\viktor-syncd\config.json` (ACL: SYSTEM + Administrators —
+  оригинал `%AppData%\viktor\config.json` user-only, LocalSystem его не
+  читает), удаляет старый scheduled task, регистрирует службу
+  (`sc failure … restart/60000` ×3, reset 86400) и запускает. Лог —
+  `%USERPROFILE%\viktor-syncd.log`. После правки оригинального конфига
+  перезапустите скрипт, чтобы обновить копию.
+
+  Служба работает как LocalSystem, но разделяет данные установившего
+  пользователя через флаги → env: `-config` (VIKUNJA_CONFIG), `-state-home`
+  (XDG_STATE_HOME — те же лок/курсоры в `%LocalAppData%`), `-repo`
+  (VIKTOR_MEMORY_GIT_REPO — корень файлового скана: SCM запускает процессы
+  с cwd=system32, поэтому корень задаётся явно). Первый тик — полный
+  (ghost cleanup): сужение `-repo` относительно прежнего охвата удалит
+  файловые чанки вне нового корня. Управление:
+  `sc query/stop/start viktor-syncd`, `sc qfailure viktor-syncd`. Штатный
+  `sc stop` выходит с кодом 0 и не триггерит авторестарт; краш/ненулевой
+  exit — рестарт через 60 с.
+
+- Windows (альтернатива): `deploy/windows/install-syncd.ps1` (Task
+  Scheduler, запуск при логоне с задержкой `-StartupDelaySeconds` 60 с,
+  автоперезапуск, лог в `%USERPROFILE%\viktor-syncd.log`):
 
   ```powershell
   powershell -ExecutionPolicy Bypass -File deploy\windows\install-syncd.ps1 `
@@ -226,9 +258,14 @@ viktor syncd -once -full            # то же с полным перескан
     -WorkingDirectory "C:\path\to\viktor\repo"
   ```
 
-Оба запускают `viktor syncd` из рабочего каталога, где лежит `.env`
-с секциями `memory` и `history`; пути к бинарнику и каталогу поправьте
-под себя (метки `CHANGE_ME` в plist).
+  Interactive-таск уязвим к сессионным событиям (логоф гасит таск,
+  unlock/reconnect не перезапускает) — для постоянного фона предпочтительна
+  служба. `-WorkingDirectory` — также корень файлового скана memory
+  (fallback GitRepo = cwd), выбирать осознанно.
+
+Юниты macOS/Linux и Windows-таск запускают `viktor syncd` из рабочего
+каталога, где лежит `.env` с секциями `memory` и `history`; пути к бинарнику
+и каталогу поправьте под себя (метки `CHANGE_ME` в plist).
 
 #### Windows (card #939)
 
@@ -241,23 +278,31 @@ viktor syncd -once -full            # то же с полным перескан
    с секциями `memory`/`history` — в рабочий каталог, как на unix.
 3. Состояние (FSM, курсоры синхов, shadow-очередь):
    `%LocalAppData%\viktor\state\...`.
-4. Автозапуск syncd — скрипт из предыдущего раздела (Task Scheduler).
+4. Автозапуск syncd — служба: `deploy\windows\install-syncd-service.ps1`
+   (elevated, см. раздел «Автоматизация синхов»); альтернатива —
+   `install-syncd.ps1` (Task Scheduler).
 
 На unix пути прежние: конфиг `~/.config/viktor/`, состояние
 `~/.local/state/viktor/` (XDG-переменные приоритетны).
 
-> **TODO (проверка на реальной Windows-машине, card #939):** CI
-> windows-latest гоняет полный тест-сьют, но live-смоук не выполнялся.
-> Чек-лист при первом запуске на Windows:
-> 1. `go build -o viktor.exe ./cmd/viktor` (или release `viktor-windows-*.exe`),
->    `viktor.exe version` → 0.9.2+;
-> 2. `viktor.exe syncd -once` — оба индекса отчитались `ok=true`;
-> 3. MCP stdio-сессия из Claude/Codex: `task_create` → `task_get`
->    (bucket_id обогащён) → `kanban_get`;
-> 4. `deploy\windows\install-syncd.ps1` — таск зарегистрирован,
->    `%USERPROFILE%\viktor-syncd.log` растёт, лок
->    `%LocalAppData%\viktor\state\syncd\default.lock` удерживается;
-> 5. `memory_status` → `full_sync_stale=false` после полного тика.
+> **Проверено на реальной Windows-машине (2026-12-05/06, карточки
+> mcp/viktor #1–#3, Windows 11 ru-RU):** сборка + все 16 пакетов тестов ok;
+> `syncd -once` отчитался по обоим индексам; MCP stdio-сессия — 115
+> инструментов; служба `viktor-syncd` — лог растёт, лок удерживается,
+> history-синк идёт через постоянный туннель warp-bridge;
+> `memory_status` → `full_sync_stale=false` после полного тика.
+> Особенности Windows-развёртывания (все наблюдалось вживую):
+> - PowerShell 5.1 читает BOM-less `.ps1` как ANSI (CP1251 на ru-RU):
+>   UTF-8 em-dash превращается в smart quote и ломает парсинг — скрипты
+>   установки держать ASCII-only;
+> - icacls не резолвит `BUILTIN\Administrators` на локализованной Windows —
+>   ACL по well-known SID (`*S-1-5-18` SYSTEM, `*S-1-5-32-544` Administrators);
+> - user-only ACL конфига (`icacls /inheritance:r`) не читается LocalSystem —
+>   служба использует копию в `%ProgramData%\viktor-syncd`;
+> - обёртка `cmd /c` с редиректом требует внешней пары кавычек вокруг всего
+>   payload, иначе cmd срезает кавычки exe/лога (таск выходит с кодом 1);
+> - Go `Process.Signal` на Windows поддерживает только Kill — graceful
+>   останов службы делается отменой ctx, не сигналом.
 
 
 #### Секция repowise (опциональна)
