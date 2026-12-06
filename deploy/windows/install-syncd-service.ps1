@@ -8,17 +8,20 @@
 #   powershell -ExecutionPolicy Bypass -File deploy\windows\install-syncd-service.ps1 `
 #     -BinaryPath C:\Users\User\viktor-mcp\viktor.exe
 #
-# The service runs as LocalSystem but shares the installing user's data:
-#   -config     -> VIKUNJA_CONFIG          (config.json in the user's AppData)
+# The service runs as LocalSystem but shares the installing user's state:
+#   -config     -> a copy in %ProgramData%\viktor-syncd (the user's config
+#                  ACL is user-only by design; SYSTEM cannot read it)
 #   -state-home -> XDG_STATE_HOME          (locks/cursors in the user's LocalAppData)
 #   -repo       -> VIKTOR_MEMORY_GIT_REPO  (file-scan root; SCM cwd is system32)
 #   -log-file   -> tick JSON + loop log (same path the scheduled task used)
+# Re-run this script to refresh the config copy after editing the original.
 param(
     [Parameter(Mandatory = $true)][string]$BinaryPath,
     [string]$ConfigPath = "$env:AppData\viktor\config.json",
     [string]$StateHome = $env:LocalAppData,
     [string]$RepoRoot = $env:USERPROFILE,
     [string]$LogPath = "$env:USERPROFILE\viktor-syncd.log",
+    [string]$DataDir = "$env:ProgramData\viktor-syncd",
     [string]$ServiceName = "viktor-syncd"
 )
 
@@ -28,6 +31,14 @@ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
 if (-not $isAdmin) { throw "run this script elevated (Administrator)" }
 if (-not (Test-Path $BinaryPath)) { throw "binary not found: $BinaryPath (build with: go build -o viktor.exe ./cmd/viktor)" }
 if (-not (Test-Path $ConfigPath)) { throw "config not found: $ConfigPath" }
+
+# Config copy for LocalSystem with a tight ACL (the original is user-only
+# by design - do not loosen it). Well-known SIDs: localized Windows may
+# not resolve account names. S-1-5-18 = SYSTEM, S-1-5-32-544 = Administrators.
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+Copy-Item $ConfigPath "$DataDir\config.json" -Force
+icacls "$DataDir\config.json" /inheritance:r /grant:r "*S-1-5-18:F" "*S-1-5-32-544:F"
+if ($LASTEXITCODE -ne 0) { throw "icacls failed on the config copy (exit $LASTEXITCODE)" }
 
 # Remove the AtLogOn scheduled task: the service replaces it (the shared
 # flock would make a second instance exit anyway, but keep one owner).
@@ -48,7 +59,7 @@ if ($existing) {
 }
 
 $bin = '"{0}" service -config "{1}" -state-home "{2}" -repo "{3}" -log-file "{4}" -interval 15m -full-interval 24h' -f `
-    $BinaryPath, $ConfigPath, $StateHome, $RepoRoot, $LogPath
+    $BinaryPath, "$DataDir\config.json", $StateHome, $RepoRoot, $LogPath
 New-Service -Name $ServiceName -BinaryPathName $bin -StartupType Automatic `
     -DisplayName "viktor syncd (memory+history)" `
     -Description "viktor memory+history sync daemon; shares the installing user's config/state" | Out-Null
