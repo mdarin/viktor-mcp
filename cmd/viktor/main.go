@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -29,6 +30,11 @@ import (
 	"viktor/internal/tools"
 	"viktor/internal/watchdog"
 )
+
+// logOut/logErr are the syncd/service log sinks; service mode redirects
+// them to a rotating file (card #9). Default: the process streams.
+var logOut io.Writer = os.Stdout
+var logErr io.Writer = os.Stderr
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -56,7 +62,7 @@ func main() {
 			return
 		case "syncd":
 			if err := runSyncd(ctx, os.Args[2:]); err != nil {
-				fmt.Fprintln(os.Stderr, "viktor syncd:", err)
+				fmt.Fprintln(logErr, "viktor syncd:", err)
 				os.Exit(1)
 			}
 			return
@@ -639,10 +645,10 @@ func runSyncd(ctx context.Context, args []string) error {
 			buf := make([]byte, 1<<20)
 			for {
 				n := runtime.Stack(buf, true)
-				// Write to os.Stderr directly: the standard log default
-				// logger captured the original stderr at init, before the
-				// service mode reassigns it to the log file.
-				fmt.Fprintf(os.Stderr, "=== goroutine dump ===\n%s\n", buf[:n])
+				// Write via logErr: the standard log default logger
+				// captured the original stderr at init, before service
+				// mode redirects the sink to the rotating log file.
+				fmt.Fprintf(logErr, "=== goroutine dump ===\n%s\n", buf[:n])
 				time.Sleep(30 * time.Second)
 			}
 		}()
@@ -742,7 +748,7 @@ func runSyncd(ctx context.Context, args []string) error {
 	}
 	defer func() { _ = lock.Close() }()
 
-	logger := log.New(os.Stderr, "", log.LstdFlags)
+	logger := log.New(logErr, "", log.LstdFlags)
 	if *once {
 		rep := d.Tick(ctx, *full)
 		if err := printJSON(rep); err != nil {
@@ -849,6 +855,6 @@ func printJSON(v any) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(string(data))
+	fmt.Fprintln(logOut, string(data))
 	return nil
 }

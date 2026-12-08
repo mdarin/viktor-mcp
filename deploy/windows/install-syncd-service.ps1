@@ -57,6 +57,14 @@ if ($existing) {
     Start-Sleep -Seconds 3
     sc.exe delete $ServiceName | Out-Null
     Start-Sleep -Seconds 2
+    # The pre-rotation log could be huge; the service holds it open, so it
+    # can only be deleted now. Rotation (-log-max-mb, default 10) bounds it
+    # from here on.
+    if (Test-Path $LogPath) {
+        Remove-Item $LogPath -Force
+        Write-Host "old log removed: $LogPath"
+    }
+    if (Test-Path "$LogPath.1") { Remove-Item "$LogPath.1" -Force }
 }
 
 $bin = '"{0}" service -config "{1}" -state-home "{2}" -repo "{3}" -log-file "{4}" -interval 15m -full-interval 24h' -f `

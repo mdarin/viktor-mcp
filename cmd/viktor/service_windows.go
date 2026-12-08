@@ -29,6 +29,7 @@ func runService(args []string) {
 	stateHome := fs.String("state-home", "", "XDG_STATE_HOME override (share the installing user's state and locks)")
 	repo := fs.String("repo", "", "memory file-scan root (sets VIKTOR_MEMORY_GIT_REPO)")
 	logFile := fs.String("log-file", "", "log file path (a service has no console; without this flag logs are discarded)")
+	logMaxMB := fs.Int("log-max-mb", 10, "max log file size in MiB before rotation (rotates to <log>.1; total usage ~2x)")
 	debugStacks := fs.Bool("debug-stacks", false, "dump all goroutine stacks to the log every 30s (diagnosing hung ticks)")
 	interval := fs.Duration("interval", 15*time.Minute, "delta tick interval")
 	fullInterval := fs.Duration("full-interval", 24*time.Hour, "full rescan cadence")
@@ -50,18 +51,20 @@ func runService(args []string) {
 		os.Setenv("VIKTOR_DEBUG_STACKS", "1")
 	}
 
-	// A service has no console: capture the tick JSON (stdout) and the
-	// loop logger (stderr) into the log file. runSyncd builds its logger
-	// from os.Stderr after this point, so both streams land in the file.
+	// A service has no console: capture the tick JSON (stdout sink) and the
+	// loop logger (stderr sink) into the log file. runSyncd builds its
+	// logger from logErr after this point, so both streams land in the
+	// file. The file rotates at -log-max-mb so logs never grow unbounded
+	// (card #9).
 	if *logFile != "" {
-		f, err := os.OpenFile(*logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		f, err := newRotatingWriter(*logFile, int64(*logMaxMB)*1024*1024)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "open log file %q: %v\n", *logFile, err)
 			os.Exit(1)
 		}
 		defer f.Close()
-		os.Stdout = f
-		os.Stderr = f
+		logOut = f
+		logErr = f
 	}
 
 	isService, err := svc.IsWindowsService()
