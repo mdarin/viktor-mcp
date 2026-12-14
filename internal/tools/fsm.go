@@ -237,6 +237,7 @@ type FSMStateIn struct {
 	To        string `json:"to,omitempty" jsonschema:"target state; empty = report current state only"`
 	RequestID string `json:"request_id,omitempty"`
 	Actor     string `json:"actor,omitempty"`
+	Repo      string `json:"repo,omitempty" jsonschema:"path to the git repo; on done of an epic subtask the per-step trajectory verdict is computed against it (default: working directory)"`
 	Instance  string `json:"instance,omitempty"`
 }
 
@@ -274,6 +275,15 @@ func handleFSMState(r *Registry) mcp.ToolHandlerFor[FSMStateIn, any] {
 			return nil, nil, err
 		}
 		out := fsmOut(claim, false, claim.State)
+		// Per-step trajectory verdict (ADR 0006, card #1696): on done of
+		// an epic subtask the step diff is checked against the subtask's
+		// own anchors. Best-effort advisory: failures drop the field,
+		// never the transition.
+		if to == fsmstate.StateDone {
+			if sv, err := r.stepVerdict(ctx, s, inst, in.TaskID, in.Repo); err == nil && sv != nil {
+				out["step_trajectory"] = sv
+			}
+		}
 		if err := s.StoreIdempotent(ctx, inst, in.RequestID, "fsm_state", out); err != nil {
 			return nil, nil, err
 		}

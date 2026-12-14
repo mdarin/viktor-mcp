@@ -76,6 +76,14 @@ CREATE TABLE IF NOT EXISTS trajectory (
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL,
     PRIMARY KEY (instance, task_id)
+);
+CREATE TABLE IF NOT EXISTS trajectory_steps (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    instance     TEXT NOT NULL,
+    epic_task_id INTEGER NOT NULL,
+    task_id      INTEGER NOT NULL,
+    sha          TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL
 );`
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("fsmstate: migrate: %w", err)

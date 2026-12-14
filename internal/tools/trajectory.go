@@ -9,6 +9,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"viktor/internal/client"
+	"viktor/internal/fsmstate"
 	"viktor/internal/memory"
 	"viktor/internal/verifier"
 )
@@ -137,4 +139,110 @@ func gitDiffRange(ctx context.Context, repo, baseline, head string) (string, err
 		return "", fmt.Errorf("git -C %s diff %s...%s: %w", repo, baseline, head, err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// stepVerdict is the per-step half of the trajectory operator
+// diff(observed-step, desired-step) (ADR 0006, card #1696): when a done
+// task belongs to an epic with a recorded trajectory, the step diff
+// (previous step SHA or the epic baseline ... HEAD) is verified against
+// the subtask's own anchors (title + DoD lines). The verdict is advisory
+// data attached to the done result; any failure returns nil — the
+// transition must never break. The step is recorded (trajectory
+// history) even when the semantic backend is unavailable: the position
+// on the trajectory is a fact, the verdict is an opinion.
+func (r *Registry) stepVerdict(ctx context.Context, s *fsmstate.Store, inst string, taskID int, repo string) (map[string]any, error) {
+	api, err := r.clientFor(inst)
+	if err != nil {
+		return nil, err
+	}
+	epicID, err := epicOf(ctx, api, taskID)
+	if err != nil || epicID == 0 {
+		return nil, err
+	}
+	tr, ok, err := s.GetTrajectory(ctx, inst, epicID)
+	if err != nil || !ok || tr.BaselineSHA == "" {
+		return nil, err
+	}
+	if repo == "" {
+		if tr.Repo != "" {
+			repo = tr.Repo
+		} else {
+			repo, _ = os.Getwd()
+		}
+	}
+	head, err := gitHead(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	prev, ok, err := s.LastStep(ctx, inst, epicID)
+	if err != nil {
+		return nil, err
+	}
+	from := tr.BaselineSHA
+	if ok {
+		from = prev.SHA
+	}
+	// Record the step first: the position is a fact.
+	if _, err := s.RecordStep(ctx, inst, epicID, taskID, head); err != nil {
+		return nil, err
+	}
+	if from == head {
+		return map[string]any{
+			"advisory": true, "epic_task_id": epicID, "task_id": taskID,
+			"from_sha": from, "head": head,
+			"reason": "no commits since the previous step: nothing to verify",
+		}, nil
+	}
+	diff, err := gitDiffRange(ctx, repo, from, head)
+	if err != nil {
+		return nil, err
+	}
+	v, err := r.advisoryVerifierFor(inst)
+	if err != nil {
+		return nil, err
+	}
+	verdict, err := v.Verify(ctx, taskID, diff)
+	if err != nil {
+		// Semantic backend unavailable → position recorded, verdict
+		// degrades (never an error, never a gate).
+		return map[string]any{
+			"advisory": true, "epic_task_id": epicID, "task_id": taskID,
+			"from_sha": from, "head": head,
+			"reason": fmt.Sprintf("semantic backend unavailable: %v", err),
+		}, nil
+	}
+	return map[string]any{
+		"advisory": true, "epic_task_id": epicID, "task_id": taskID,
+		"from_sha": from, "head": head,
+		"drift": verdict.Drift, "semantic": verdict.Semantic,
+		"exact": verdict.Exact, "reason": verdict.Reason,
+	}, nil
+}
+
+// epicOf returns the epic of a subtask: the first parenttask relation
+// (mirror of the epic's subtask edge). 0 when the task has no epic.
+func epicOf(ctx context.Context, api *client.Client, taskID int) (int, error) {
+	var task map[string]any
+	if err := api.Get(ctx, fmt.Sprintf("/tasks/%d?related=true", taskID), nil, &task); err != nil {
+		return 0, fmt.Errorf("fsm: trajectory fetch task %d: %w", taskID, err)
+	}
+	raw, ok := task["related_tasks"].(map[string]any)
+	if !ok {
+		return 0, nil
+	}
+	list, ok := raw["parenttask"].([]any)
+	if !ok || len(list) == 0 {
+		return 0, nil
+	}
+	m, ok := list[0].(map[string]any)
+	if !ok {
+		return 0, nil
+	}
+	switch id := m["id"].(type) {
+	case float64:
+		return int(id), nil
+	case int:
+		return id, nil
+	}
+	return 0, nil
 }

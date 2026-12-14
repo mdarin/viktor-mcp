@@ -826,6 +826,10 @@
         "instance": {
           "type": "string"
         },
+        "repo": {
+          "description": "path to the git repo; on done of an epic subtask the per-step trajectory verdict is computed against it (default: working directory)",
+          "type": "string"
+        },
         "request_id": {
           "type": "string"
         },
