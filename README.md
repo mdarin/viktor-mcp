@@ -16,7 +16,7 @@ AI-агента. Это уже не тонкий клиент и не дроп-�
 
 Что делает viktor поверх «голого» трекера:
 
-- **Полный CRUD трекера** — 115 tools: задачи, проекты, комментарии, метки,
+- **Полный CRUD трекера** — 116 tools: задачи, проекты, комментарии, метки,
   канбан, вью, команды, шаринг, handoff-очередь (assignment queue).
 - **Детерминированный скоринг дня (`today_*`)** — ранжирование и кластеризация
   открытых задач по интентам с объяснимой why-трассой; настраиваемые веса;
@@ -48,7 +48,7 @@ cmd/viktor/          точка входа: stdio MCP-сервер + CLI (memory
 internal/config/     конфигурация: env + JSON-файл, multi-instance, секреты
 internal/client/     REST-клиент Vikunja (auth, ретраи, rate-limit, читаемые ошибки, пагинация, NullTime)
 internal/scoring/    детерминированный scoring-движок (веса today_*, defer-политика, goals-вектор; без LLM)
-internal/tools/      реестр MCP-инструментов: имя → схема → handler (115 namespaced)
+internal/tools/      реестр MCP-инструментов: имя → схема → handler (116 namespaced)
 internal/fsmstate/   FSM карточек (claim/submit/verify, idempotent request_id)
 internal/memory/     семантическая память: Qdrant-индексатор, doctor, ghost-свит
 internal/mmu/        семантический MMU сессий: страницы, tiers, faults, prefetch, translator (ADR 0005)
@@ -101,7 +101,7 @@ printf '%s\n%s\n%s\n' \
   | VIKUNJA_URL=http://localhost:13456 VIKUNJA_TOKEN=tk_... ./bin/viktor
 ```
 
-Вторая строка ответа — 115 инструментов.
+Вторая строка ответа — 116 инструментов.
 
 ## Конфигурация
 
@@ -503,7 +503,7 @@ Qdrant и Vikunja — зелёные (`go test ./internal/mmu -run TestLiveE2E`)
 
 ## Tool surface
 
-115 namespaced-инструментов — полный перенос upstream `main` (`task_*`, `project_*`, `today_*`, `batch_*`, `kanban_*`, `view_*`, `label_*`, `comment_*`, `teams_*`, `search_*`, `instance_*`, `ctx_*`, `config_*`, `cal_add_event`, `assign_*`, `triage_*`) + `task_batch_get` (конкурентные чтения), `project_share_team` (шаринг на команды), группа памяти (`memory_*`, `search_hybrid`, `search_history`) и MMU (`mmu_status`, `mmu_search`).
+116 namespaced-инструментов — полный перенос upstream `main` (`task_*`, `project_*`, `today_*`, `batch_*`, `kanban_*`, `view_*`, `label_*`, `comment_*`, `teams_*`, `search_*`, `instance_*`, `ctx_*`, `config_*`, `cal_add_event`, `assign_*`, `triage_*`) + `task_batch_get` (конкурентные чтения), `project_share_team` (шаринг на команды), группа памяти (`memory_*`, `search_hybrid`, `search_history`) и MMU (`mmu_status`, `mmu_search`).
 
 Golden-тест фиксирует снапшот сёрфейса (`internal/tools/testdata/golden.json`) и падает при любом дрейфе; обновление после намеренного изменения:
 
@@ -623,6 +623,7 @@ go test ./internal/tools -update-snapshot
 | `today_reckoning` | Weekly kill list: tasks deferred N+ times, loudest first |
 | `today_set_weights` | Retune deterministic scoring weights at runtime, per user |
 | `today_snooze` | Defer a task with a mandatory reason; dread deferrals demand a date and escalate on return |
+| `trajectory_check` | Advisory drift operator for epics: verify the cumulative diff baseline..HEAD against the epic's current anchors (coverage + semantic, never blocks; ADR 0006) |
 | `triage_park` | Park a whole speculative project tree aside in one gesture; reversible, never deletes |
 | `triage_parked` | List currently parked project trees |
 | `verify_review` | Verify the submitted git diff against the task's semantic anchors in Qdrant (hybrid: similarity + exact matches); drift queues a Shadow Task |
@@ -764,7 +765,7 @@ ParadeDB (`deploy/paradedb-init/01_search_history.sql`); Go-стор держи�
 
 ## Статус
 
-Актуальный релиз: **v0.9.3** (Go, 115 tools, unit + golden + surface-check +
+Актуальный релиз: **v0.9.3** (Go, 116 tools, unit + golden + surface-check +
 live-тесты против реального Vikunja v2.7.1 и Qdrant).
 
 Пройдено и в бою: полный перенос апстрима; multi-instance; shadow-offline;

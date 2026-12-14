@@ -2398,6 +2398,30 @@
     "name": "today_snooze"
   },
   {
+    "description": "Advisory drift operator for epics: verify the cumulative diff baseline..HEAD against the epic's current anchors (coverage + semantic, never blocks; ADR 0006)",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "instance": {
+          "type": "string"
+        },
+        "repo": {
+          "description": "path to the git repo (default: working directory)",
+          "type": "string"
+        },
+        "task_id": {
+          "description": "epic task id (claimed via claim_task, which recorded the baseline)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "type": "object"
+    },
+    "name": "trajectory_check"
+  },
+  {
     "description": "Park a whole speculative project tree aside in one gesture; reversible, never deletes",
     "inputSchema": {
       "additionalProperties": false,

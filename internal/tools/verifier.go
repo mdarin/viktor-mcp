@@ -111,6 +111,7 @@ func (r *Registry) verifyAsync(instance string, taskID int, repo string) {
 
 func registerVerifier(r *Registry) {
 	Add(r, "verify_review", "Verify the submitted git diff against the task's semantic anchors in Qdrant (hybrid: similarity + exact matches); drift queues a Shadow Task", handleVerifyReview(r))
+	Add(r, "trajectory_check", "Advisory drift operator for epics: verify the cumulative diff baseline..HEAD against the epic's current anchors (coverage + semantic, never blocks; ADR 0006)", handleTrajectoryCheck(r))
 }
 
 func orDefault(v, def string) string {
