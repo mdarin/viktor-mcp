@@ -18,6 +18,7 @@ import (
 	"viktor/internal/memory"
 	"viktor/internal/reflection"
 	"viktor/internal/shadow"
+	"viktor/internal/trajectory"
 )
 
 type toolStats struct {
@@ -49,6 +50,10 @@ type Registry struct {
 	shadowStore *shadow.Store
 	reachable   atomic.Bool
 	lastProbe   atomic.Int64
+
+	// trajectory journal per instance (ADR 0006, card #1697); lazy.
+	trajMu       sync.Mutex
+	trajJournals map[string]*trajectory.Journal
 
 	memoryCfgs map[string]memory.Config
 	// reflection journal config and per-instance store cache (card #853)

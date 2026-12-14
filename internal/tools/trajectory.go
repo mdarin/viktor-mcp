@@ -12,6 +12,7 @@ import (
 	"viktor/internal/client"
 	"viktor/internal/fsmstate"
 	"viktor/internal/memory"
+	"viktor/internal/trajectory"
 	"viktor/internal/verifier"
 )
 
@@ -89,7 +90,7 @@ func handleTrajectoryCheck(r *Registry) mcp.ToolHandlerFor[TrajectoryCheckIn, an
 		desc, _ := task["description"].(string)
 		covered, missed := verifier.AnchorCoverage(verifier.Anchors(title, desc), diff)
 
-		return nil, map[string]any{
+		out := map[string]any{
 			"supported":    true,
 			"advisory":     true,
 			"task_id":      in.TaskID,
@@ -104,7 +105,20 @@ func handleTrajectoryCheck(r *Registry) mcp.ToolHandlerFor[TrajectoryCheckIn, an
 				"covered": covered,
 				"missed":  missed,
 			},
-		}, nil
+		}
+		// Drift journal (card #1697): a drift event accumulates in the
+		// dedicated project, deduped by (task, missed-anchor set).
+		// Best-effort: a broken tracker never breaks the check.
+		if verdict.Drift {
+			if occ, ok := r.recordDrift(ctx, inst, trajectory.DriftEvent{
+				Kind: "epic", TaskID: in.TaskID, EpicID: in.TaskID,
+				Semantic: verdict.Semantic, Exact: verdict.Exact,
+				Missed: missed, Reason: verdict.Reason,
+			}); ok {
+				out["drift_recorded"] = map[string]any{"occurrences": occ}
+			}
+		}
+		return nil, out, nil
 	}
 }
 
@@ -139,6 +153,45 @@ func gitDiffRange(ctx context.Context, repo, baseline, head string) (string, err
 		return "", fmt.Errorf("git -C %s diff %s...%s: %w", repo, baseline, head, err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// journalFor returns (and lazily builds) the drift journal of an
+// instance (card #1697). Errors surface when the tracker is
+// unreachable; callers treat them as no-op (деградация).
+func (r *Registry) journalFor(instance string) (*trajectory.Journal, error) {
+	api, err := r.clientFor(instance)
+	if err != nil {
+		return nil, err
+	}
+	r.trajMu.Lock()
+	defer r.trajMu.Unlock()
+	if r.trajJournals == nil {
+		r.trajJournals = map[string]*trajectory.Journal{}
+	}
+	if j, ok := r.trajJournals[instance]; ok {
+		return j, nil
+	}
+	j := trajectory.NewJournal(api, "")
+	r.trajJournals[instance] = j
+	return j, nil
+}
+
+// recordDrift journals a drift event best-effort: an unreachable
+// tracker or a failed write is a no-op — advisory data must never
+// break the operator path (ADR 0006 §1). Returns (occurrences, ok).
+func (r *Registry) recordDrift(ctx context.Context, instance string, e trajectory.DriftEvent) (int, bool) {
+	j, err := r.journalFor(instance)
+	if err != nil {
+		return 0, false
+	}
+	id, occ, err := j.RecordDrift(ctx, e)
+	if err != nil {
+		return 0, false
+	}
+	// Epic-card summary on the first occurrence only (no card spam).
+	_ = j.EpicSummary(ctx, e, occ)
+	_ = id
+	return occ, true
 }
 
 // stepVerdict is the per-step half of the trajectory operator
@@ -211,12 +264,31 @@ func (r *Registry) stepVerdict(ctx context.Context, s *fsmstate.Store, inst stri
 			"reason": fmt.Sprintf("semantic backend unavailable: %v", err),
 		}, nil
 	}
-	return map[string]any{
+	out := map[string]any{
 		"advisory": true, "epic_task_id": epicID, "task_id": taskID,
 		"from_sha": from, "head": head,
 		"drift": verdict.Drift, "semantic": verdict.Semantic,
 		"exact": verdict.Exact, "reason": verdict.Reason,
-	}, nil
+	}
+	if verdict.Drift {
+		// Drift journal (card #1697): step drifts accumulate next to
+		// epic drifts, deduped per (task, missed-anchor set).
+		var cur map[string]any
+		missed := []string{}
+		if err := api.GetTask(ctx, taskID, &cur); err == nil {
+			t, _ := cur["title"].(string)
+			d, _ := cur["description"].(string)
+			_, missed = verifier.AnchorCoverage(verifier.Anchors(t, d), diff)
+		}
+		if occ, ok := r.recordDrift(ctx, inst, trajectory.DriftEvent{
+			Kind: "step", TaskID: taskID, EpicID: epicID,
+			Semantic: verdict.Semantic, Exact: verdict.Exact,
+			Missed: missed, Reason: verdict.Reason,
+		}); ok {
+			out["drift_recorded"] = map[string]any{"occurrences": occ}
+		}
+	}
+	return out, nil
 }
 
 // epicOf returns the epic of a subtask: the first parenttask relation
