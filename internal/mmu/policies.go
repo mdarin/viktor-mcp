@@ -16,6 +16,9 @@ type GDSPolicy struct {
 func (g *GDSPolicy) Name() string { return "gdsf" }
 
 func (g *GDSPolicy) Victim(r []Resident, _ string) string {
+	if len(r) == 0 {
+		return "" // defensive: no residents, no victim
+	}
 	if g.seen == nil {
 		g.seen = map[string]float64{}
 	}

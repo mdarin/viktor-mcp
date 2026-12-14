@@ -71,6 +71,9 @@ type LRUPolicy struct{}
 func (LRUPolicy) Name() string { return "lru" }
 
 func (LRUPolicy) Victim(r []Resident, _ string) string {
+	if len(r) == 0 {
+		return "" // defensive: no residents, no victim
+	}
 	worst := 0
 	for i := range r {
 		if r[i].LastUsed < r[worst].LastUsed {
@@ -90,6 +93,9 @@ type CostAwarePolicy struct{}
 func (CostAwarePolicy) Name() string { return "cost-aware" }
 
 func (CostAwarePolicy) Victim(r []Resident, _ string) string {
+	if len(r) == 0 {
+		return "" // defensive: no residents, no victim
+	}
 	worst := 0
 	worstScore := -1.0
 	for i := range r {

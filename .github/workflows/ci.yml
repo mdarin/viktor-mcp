@@ -20,6 +20,9 @@ jobs:
         uses: golangci/golangci-lint-action@v7
         with:
           args: --timeout 5m
+          # Pin to the version developers run locally; a drifting "latest"
+          # once flagged G602 on CI only (card #1699 QA round).
+          version: v2.14.0
 
       - name: Vet
         run: go vet ./...
