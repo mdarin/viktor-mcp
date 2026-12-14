@@ -597,6 +597,10 @@
         "instance": {
           "type": "string"
         },
+        "repo": {
+          "description": "path to the git repo of the epic work; the baseline HEAD is captured at claim time (default: working directory)",
+          "type": "string"
+        },
         "request_id": {
           "description": "unique request id: a repeat with the same id returns the stored result instead of claiming twice",
           "type": "string"

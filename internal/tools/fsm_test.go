@@ -196,3 +196,70 @@ func TestClaimWorkSubmitCompleteE2E(t *testing.T) {
 		t.Fatalf("submit replay flag: %+v", out)
 	}
 }
+
+func TestClaimEpicRecordsTrajectory(t *testing.T) {
+	epic := map[string]any{
+		"id": float64(42), "title": "epic title", "description": "first line\nsecond line",
+		"project_id": float64(8), "done": false,
+		"related_tasks": map[string]any{
+			"subtask": []any{map[string]any{"id": float64(43), "title": "sub"}},
+		},
+	}
+	r := fsmTestRegistry(t, epic)
+	h := handleClaimTask(r)
+	// Repo ".." = the package dir inside the real git repo: HEAD resolves.
+	_, out, err := h(context.Background(), nil, ClaimTaskIn{TaskID: 42, RequestID: "r1", Repo: ".."})
+	if err != nil {
+		t.Fatalf("claim epic: %v", err)
+	}
+	res := out.(map[string]any)
+	tr, ok := res["trajectory"].(map[string]any)
+	if !ok {
+		t.Fatalf("epic claim must carry trajectory: %+v", res)
+	}
+	if head, _ := tr["baseline_sha"].(string); len(head) != 40 {
+		t.Fatalf("baseline must be a commit sha: %v", tr["baseline_sha"])
+	}
+	anchors, _ := tr["anchors"].([]string)
+	if len(anchors) == 0 || anchors[0] != "epic title" {
+		t.Fatalf("anchors snapshot missing: %v", tr["anchors"])
+	}
+
+	// Replay carries the recorded trajectory too.
+	_, out, err = h(context.Background(), nil, ClaimTaskIn{TaskID: 42, RequestID: "r1", Repo: ".."})
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if _, ok := out.(map[string]any)["trajectory"]; !ok {
+		t.Fatalf("replay must carry trajectory: %+v", out)
+	}
+}
+
+func TestClaimEpicWithoutRepoDegrades(t *testing.T) {
+	epic := map[string]any{
+		"id": float64(42), "title": "epic title", "project_id": float64(8), "done": false,
+		"related_tasks": map[string]any{"subtask": []any{}},
+	}
+	// Empty subtask list: still no real subtasks → non-epic behavior.
+	r := fsmTestRegistry(t, epic)
+	h := handleClaimTask(r)
+	_, out, err := h(context.Background(), nil, ClaimTaskIn{TaskID: 42, RequestID: "r1", Repo: "/nonexistent-repo"})
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if _, ok := out.(map[string]any)["trajectory"]; ok {
+		t.Fatalf("empty subtask list is not an epic: %+v", out)
+	}
+}
+
+func TestClaimNonEpicNoTrajectory(t *testing.T) {
+	r := fsmTestRegistry(t, map[string]any{"id": float64(42), "title": "plain task", "project_id": float64(8), "done": false})
+	h := handleClaimTask(r)
+	_, out, err := h(context.Background(), nil, ClaimTaskIn{TaskID: 42, RequestID: "r1"})
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if _, ok := out.(map[string]any)["trajectory"]; ok {
+		t.Fatalf("non-epic claim must not carry trajectory: %+v", out)
+	}
+}

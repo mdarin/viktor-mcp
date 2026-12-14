@@ -66,6 +66,16 @@ CREATE TABLE IF NOT EXISTS transitions (
     actor      TEXT NOT NULL DEFAULT '',
     detail     TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trajectory (
+    instance     TEXT NOT NULL,
+    task_id      INTEGER NOT NULL,
+    baseline_sha TEXT NOT NULL DEFAULT '',
+    repo         TEXT NOT NULL DEFAULT '',
+    anchors      TEXT NOT NULL DEFAULT '[]',
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    PRIMARY KEY (instance, task_id)
 );`
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("fsmstate: migrate: %w", err)

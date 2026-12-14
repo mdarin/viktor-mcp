@@ -12,8 +12,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"viktor/internal/client"
 	"viktor/internal/fsmstate"
 	"viktor/internal/platform"
+	"viktor/internal/verifier"
 )
 
 // gitHead resolves HEAD of the repo backing a submit_for_review; an empty
@@ -81,6 +83,7 @@ type ClaimTaskIn struct {
 	TaskID    int    `json:"task_id" jsonschema:"task to claim for in_progress work"`
 	RequestID string `json:"request_id" jsonschema:"unique request id: a repeat with the same id returns the stored result instead of claiming twice"`
 	Actor     string `json:"actor,omitempty" jsonschema:"who claims (bot user name)"`
+	Repo      string `json:"repo,omitempty" jsonschema:"path to the git repo of the epic work; the baseline HEAD is captured at claim time (default: working directory)"`
 	Instance  string `json:"instance,omitempty"`
 }
 
@@ -120,7 +123,61 @@ func handleClaimTask(r *Registry) mcp.ToolHandlerFor[ClaimTaskIn, any] {
 		if err != nil {
 			return nil, nil, err
 		}
-		return nil, fsmOut(claim, replayed, claim.State), nil
+		// Trajectory (ADR 0006, card #1694): epics get a baseline SHA +
+		// target anchors recorded at claim time. Best-effort and
+		// advisory: non-epic tasks record nothing; failures degrade to
+		// a missing/empty-baseline record, never an error.
+		if !replayed {
+			_ = r.recordTrajectory(ctx, api, s, inst, in.TaskID, in.Repo)
+		}
+		out := fsmOut(claim, replayed, claim.State)
+		if tr, ok, err := s.GetTrajectory(ctx, inst, in.TaskID); err == nil && ok {
+			out["trajectory"] = trajectoryOut(tr)
+		}
+		return nil, out, nil
+	}
+}
+
+// recordTrajectory detects an epic (a task with subtask relations) and
+// persists its trajectory: baseline HEAD of the repo plus a target
+// anchors snapshot (verifier.Anchors on title + description). It is the
+// claim-time half of the trajectory operator (ADR 0006). The task is
+// re-fetched with ?related=true: only that payload embeds related_tasks.
+func (r *Registry) recordTrajectory(ctx context.Context, api *client.Client, s *fsmstate.Store, inst string, taskID int, repo string) error {
+	var task map[string]any
+	if err := api.Get(ctx, fmt.Sprintf("/tasks/%d?related=true", taskID), nil, &task); err != nil {
+		return fmt.Errorf("fsm: trajectory fetch task %d: %w", taskID, err)
+	}
+	if !isEpic(task) {
+		return nil
+	}
+	if repo == "" {
+		repo, _ = os.Getwd()
+	}
+	baseline, _ := gitHead(ctx, repo)
+	title, _ := task["title"].(string)
+	desc, _ := task["description"].(string)
+	_, err := s.SetTrajectory(ctx, inst, taskID, baseline, repo, verifier.Anchors(title, desc))
+	return err
+}
+
+// isEpic reports whether the task acts as an epic: it has tasks broken
+// down into it (subtask relations). A plain task map without the
+// related_tasks payload is treated as non-epic.
+func isEpic(task map[string]any) bool {
+	raw, ok := task["related_tasks"].(map[string]any)
+	if !ok {
+		return false
+	}
+	list, ok := raw["subtask"].([]any)
+	return ok && len(list) > 0
+}
+
+// trajectoryOut renders a recorded trajectory for a claim result.
+func trajectoryOut(tr fsmstate.Trajectory) map[string]any {
+	return map[string]any{
+		"baseline_sha": tr.BaselineSHA,
+		"anchors":      tr.Anchors,
 	}
 }
 
