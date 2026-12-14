@@ -57,6 +57,7 @@ type Registry struct {
 	// trajectory drift counters (card #1699): surfaced in mmu_status.
 	trajDrifts  atomic.Uint64
 	trajDeduped atomic.Uint64
+	trajHinted  atomic.Uint64 // drift events answered with trajectory_hints
 	// trajectoryMMU is the optional MMU closure: epic target pinning
 	// and drift pages (card #1699); nil = feature off. Errors are
 	// swallowed by contract (degrade pattern, card MMU-2.1).

@@ -62,7 +62,7 @@ func main() {
 			return
 		case "syncd":
 			if err := runSyncd(ctx, os.Args[2:]); err != nil {
-				fmt.Fprintln(logErr, "viktor syncd:", err)
+				_, _ = fmt.Fprintln(logErr, "viktor syncd:", err)
 				os.Exit(1)
 			}
 			return
@@ -648,7 +648,7 @@ func runSyncd(ctx context.Context, args []string) error {
 				// Write via logErr: the standard log default logger
 				// captured the original stderr at init, before service
 				// mode redirects the sink to the rotating log file.
-				fmt.Fprintf(logErr, "=== goroutine dump ===\n%s\n", buf[:n])
+				_, _ = fmt.Fprintf(logErr, "=== goroutine dump ===\n%s\n", buf[:n])
 				time.Sleep(30 * time.Second)
 			}
 		}()
@@ -855,6 +855,6 @@ func printJSON(v any) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(logOut, string(data))
+	_, _ = fmt.Fprintln(logOut, string(data))
 	return nil
 }

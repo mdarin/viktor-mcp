@@ -45,6 +45,7 @@ func handleMMUStatus(r *Registry) mcp.ToolHandlerFor[MMUStatusIn, any] {
 		out["trajectory"] = map[string]any{
 			"drifts_recorded": r.trajDrifts.Load(),
 			"drifts_deduped":  r.trajDeduped.Load(),
+			"drifts_hinted":   r.trajHinted.Load(),
 		}
 		return nil, out, nil
 	}

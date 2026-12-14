@@ -223,6 +223,9 @@ func (r *Registry) trajectoryHints(ctx context.Context, api *client.Client, epic
 			"relation": n.Relation, "done": n.Done, "why": n.Why,
 		})
 	}
+	if len(out) > 0 {
+		r.trajHinted.Add(1)
+	}
 	return out
 }
 

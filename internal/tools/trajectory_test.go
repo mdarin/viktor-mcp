@@ -250,4 +250,9 @@ func TestTrajectoryHintsFromGraph(t *testing.T) {
 	if hints[0]["relation"] != "subtask" || hints[0]["task_id"] != int64(43) {
 		t.Fatalf("hint content: %+v", hints[0])
 	}
+	// mmu_status counter (card #1699 AC): a non-empty hints answer is
+	// counted as "drift closed with hints".
+	if r.trajHinted.Load() != 1 {
+		t.Fatalf("drifts_hinted counter = %d, want 1", r.trajHinted.Load())
+	}
 }
