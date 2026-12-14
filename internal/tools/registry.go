@@ -54,6 +54,13 @@ type Registry struct {
 	// trajectory journal per instance (ADR 0006, card #1697); lazy.
 	trajMu       sync.Mutex
 	trajJournals map[string]*trajectory.Journal
+	// trajectory drift counters (card #1699): surfaced in mmu_status.
+	trajDrifts  atomic.Uint64
+	trajDeduped atomic.Uint64
+	// trajectoryMMU is the optional MMU closure: epic target pinning
+	// and drift pages (card #1699); nil = feature off. Errors are
+	// swallowed by contract (degrade pattern, card MMU-2.1).
+	trajMMU TrajectoryMMU
 
 	memoryCfgs map[string]memory.Config
 	// reflection journal config and per-instance store cache (card #853)
@@ -106,6 +113,51 @@ func (r *Registry) pageSinkFor() PageAccessSink {
 // to page keys (card MMU-2.2). Nil = fault detection off.
 func (r *Registry) PageSink() PageAccessSink {
 	return r.pageSinkFor()
+}
+
+// TrajectoryMMU is the optional MMU closure of the trajectory operator
+// (card #1699): pin the epic's target page, record drift pages.
+// Satisfied by *mmu.PageRegistry (structural interface, card MMU-2.1
+// pattern). Implementations must be best-effort: errors never alter the
+// tool result.
+type TrajectoryMMU interface {
+	PinEpicTarget(ctx context.Context, sessionID, pageKey, tool string) error
+	RecordDriftPage(ctx context.Context, sessionID, pageKey, tool string) error
+}
+
+// SetTrajectoryMMU installs the MMU closure (session field of Registry).
+func (r *Registry) SetTrajectoryMMU(p TrajectoryMMU) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.trajMMU = p
+}
+
+func (r *Registry) trajectoryMMUFor() TrajectoryMMU {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.trajMMU
+}
+
+// observeTrajectoryPage pins/records a trajectory page best-effort:
+// no MMU wired, no session, a broken sink — all degrade to a no-op.
+func (r *Registry) observeTrajectoryPage(ctx context.Context, sessionID, pageKey, tool string, pin bool) {
+	if sessionID == "" || pageKey == "" {
+		return
+	}
+	m := r.trajectoryMMUFor()
+	if m == nil {
+		return
+	}
+	defer func() { _ = recover() }() //nolint:errcheck // a broken MMU must not take the tool path down
+	var err error
+	if pin {
+		err = m.PinEpicTarget(ctx, sessionID, pageKey, tool)
+	} else {
+		err = m.RecordDriftPage(ctx, sessionID, pageKey, tool)
+	}
+	if err != nil && r.logger != nil {
+		r.logger.LogAttrs(ctx, slog.LevelDebug, "trajectory mmu error", slog.String("page", pageKey), slog.Any("err", err))
+	}
 }
 
 type ctxKey int

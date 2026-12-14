@@ -39,6 +39,13 @@ func handleMMUStatus(r *Registry) mcp.ToolHandlerFor[MMUStatusIn, any] {
 		if err != nil {
 			return nil, nil, err
 		}
+		// Trajectory drift counters (card #1699): how many drift events
+		// were journaled and how many were deduped into existing
+		// entries — the honest-usefulness data for the operator.
+		out["trajectory"] = map[string]any{
+			"drifts_recorded": r.trajDrifts.Load(),
+			"drifts_deduped":  r.trajDeduped.Load(),
+		}
 		return nil, out, nil
 	}
 }

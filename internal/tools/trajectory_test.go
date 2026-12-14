@@ -194,3 +194,60 @@ func TestDoneNonEpicNoStepVerdict(t *testing.T) {
 		t.Fatalf("non-epic done must not carry step_trajectory: %+v", out)
 	}
 }
+
+// fakeTrajMMU records the trajectory pages the handlers touch.
+type fakeTrajMMU struct {
+	pinned  []string
+	drifted []string
+}
+
+func (f *fakeTrajMMU) PinEpicTarget(_ context.Context, _, pageKey, _ string) error {
+	f.pinned = append(f.pinned, pageKey)
+	return nil
+}
+
+func (f *fakeTrajMMU) RecordDriftPage(_ context.Context, _, pageKey, _ string) error {
+	f.drifted = append(f.drifted, pageKey)
+	return nil
+}
+
+func TestClaimEpicPinsTargetPage(t *testing.T) {
+	epic := map[string]any{
+		"id": float64(42), "title": "epic title", "project_id": float64(8), "done": false,
+		"related_tasks": map[string]any{
+			"subtask": []any{map[string]any{"id": float64(43), "title": "sub"}},
+		},
+	}
+	r := fsmTestRegistry(t, epic)
+	fake := &fakeTrajMMU{}
+	r.SetTrajectoryMMU(fake)
+	claim := handleClaimTask(r)
+	ctx := context.WithValue(context.Background(), sessionIDKey, "sess-1")
+	if _, _, err := claim(ctx, nil, ClaimTaskIn{TaskID: 42, RequestID: "r1", Repo: ".."}); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if len(fake.pinned) != 1 || fake.pinned[0] != "task-42" {
+		t.Fatalf("epic target must be pinned at claim: %v", fake.pinned)
+	}
+
+	// No MMU wired / no session → silent no-op (degrade contract).
+	r2 := fsmTestRegistry(t, epic)
+	if _, _, err := handleClaimTask(r2)(context.Background(), nil, ClaimTaskIn{TaskID: 42, RequestID: "r1", Repo: ".."}); err != nil {
+		t.Fatalf("claim without MMU: %v", err)
+	}
+}
+
+func TestTrajectoryHintsFromGraph(t *testing.T) {
+	r := trajectoryTestRegistry(t)
+	api, err := r.clientFor("")
+	if err != nil {
+		t.Fatalf("client: %v", err)
+	}
+	hints := r.trajectoryHints(context.Background(), api, 42)
+	if len(hints) != 2 {
+		t.Fatalf("hints = %v, want the 2 subtasks", hints)
+	}
+	if hints[0]["relation"] != "subtask" || hints[0]["task_id"] != int64(43) {
+		t.Fatalf("hint content: %+v", hints[0])
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"viktor/internal/client"
 	"viktor/internal/fsmstate"
 	"viktor/internal/memory"
+	"viktor/internal/mmu"
 	"viktor/internal/trajectory"
 	"viktor/internal/verifier"
 )
@@ -117,6 +118,9 @@ func handleTrajectoryCheck(r *Registry) mcp.ToolHandlerFor[TrajectoryCheckIn, an
 			}); ok {
 				out["drift_recorded"] = map[string]any{"occurrences": occ}
 			}
+			// MMU closure (card #1699): next to the drift signal — the
+			// trajectory tasks that continue it (graph prefetch).
+			out["trajectory_hints"] = r.trajectoryHints(ctx, api, in.TaskID)
 		}
 		return nil, out, nil
 	}
@@ -179,6 +183,8 @@ func (r *Registry) journalFor(instance string) (*trajectory.Journal, error) {
 // recordDrift journals a drift event best-effort: an unreachable
 // tracker or a failed write is a no-op — advisory data must never
 // break the operator path (ADR 0006 §1). Returns (occurrences, ok).
+// The event is also a session page in the MMU (card #1699) and feeds
+// the drift counters surfaced by mmu_status.
 func (r *Registry) recordDrift(ctx context.Context, instance string, e trajectory.DriftEvent) (int, bool) {
 	j, err := r.journalFor(instance)
 	if err != nil {
@@ -191,7 +197,33 @@ func (r *Registry) recordDrift(ctx context.Context, instance string, e trajector
 	// Epic-card summary on the first occurrence only (no card spam).
 	_ = j.EpicSummary(ctx, e, occ)
 	_ = id
+	r.trajDrifts.Add(1)
+	if occ > 1 {
+		r.trajDeduped.Add(1)
+	}
+	r.observeTrajectoryPage(ctx, SessionIDFromContext(ctx),
+		mmu.DriftPageKey(e.Kind, int64(e.TaskID)), "trajectory", false)
 	return occ, true
+}
+
+// trajectoryHints walks the epic's dependency graph (subtask/blocking/
+// blocked edges, 1 step) and renders the trajectory tasks around a
+// drift signal — the prefetch half of the MMU closure (card #1699):
+// the agent holding the signal sees which tasks continue the
+// trajectory. Errors degrade to no hints.
+func (r *Registry) trajectoryHints(ctx context.Context, api *client.Client, epicID int) []map[string]any {
+	g, err := mmu.NewGraphBuilder(api, 1, nil).Build(ctx, int64(epicID))
+	if err != nil {
+		return nil
+	}
+	out := []map[string]any{}
+	for _, n := range g.Nodes {
+		out = append(out, map[string]any{
+			"task_id": n.TaskID, "title": n.Title,
+			"relation": n.Relation, "done": n.Done, "why": n.Why,
+		})
+	}
+	return out
 }
 
 // stepVerdict is the per-step half of the trajectory operator
@@ -287,6 +319,9 @@ func (r *Registry) stepVerdict(ctx context.Context, s *fsmstate.Store, inst stri
 		}); ok {
 			out["drift_recorded"] = map[string]any{"occurrences": occ}
 		}
+		// MMU closure (card #1699): the drift signal arrives with the
+		// trajectory context — which tasks continue the epic.
+		out["trajectory_hints"] = r.trajectoryHints(ctx, api, epicID)
 	}
 	return out, nil
 }

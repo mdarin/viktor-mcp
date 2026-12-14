@@ -14,6 +14,7 @@ import (
 
 	"viktor/internal/client"
 	"viktor/internal/fsmstate"
+	"viktor/internal/mmu"
 	"viktor/internal/platform"
 	"viktor/internal/verifier"
 )
@@ -157,8 +158,14 @@ func (r *Registry) recordTrajectory(ctx context.Context, api *client.Client, s *
 	baseline, _ := gitHead(ctx, repo)
 	title, _ := task["title"].(string)
 	desc, _ := task["description"].(string)
-	_, err := s.SetTrajectory(ctx, inst, taskID, baseline, repo, verifier.Anchors(title, desc))
-	return err
+	if _, err := s.SetTrajectory(ctx, inst, taskID, baseline, repo, verifier.Anchors(title, desc)); err != nil {
+		return err
+	}
+	// MMU closure (card #1699): the epic's target page is pinned in the
+	// claiming session — the trajectory destination stays resident.
+	r.observeTrajectoryPage(ctx, SessionIDFromContext(ctx),
+		mmu.EpicTargetKey(int64(taskID)), "claim_task", true)
+	return nil
 }
 
 // isEpic reports whether the task acts as an epic: it has tasks broken
