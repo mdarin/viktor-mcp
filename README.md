@@ -34,6 +34,13 @@ AI-агента. Это уже не тонкий клиент и не дроп-�
   working set с витриной в Vikunja, prefetch по графу зависимостей задач,
   two-stage гибридный поиск (`mmu_search`) и детерминированная модель
   стоимости восстановления страниц. См. [раздел ниже](#семантический-mmu-adr-0005).
+- **Эпическая траектория (ADR 0006)** — операторы удержания агента на
+  цели эпика: baseline + target-якоря при claim, `trajectory_check`
+  (кумулятивный дифф против живых якорей), step-вердикт при done
+  подзадачи, дрейф-журнал в Vikunja с дедупом, откалиброванные пороги
+  и MMU-замыкание (цель и дрейф как страницы сессии, подсказки
+  траектории рядом с сигналом). Всё advisory — никогда не гейт.
+  См. [раздел ниже](#эпическая-траектория-adr-0006).
 - **Устойчивость** — offline shadow-mode (append-only журнал операций +
   локальное зеркало, авто-replay при возврате связи), ретраи/rate-limit в
   клиенте, честные деградации вместо падений.
@@ -52,6 +59,7 @@ internal/tools/      реестр MCP-инструментов: имя → сх�
 internal/fsmstate/   FSM карточек (claim/submit/verify, idempotent request_id)
 internal/memory/     семантическая память: Qdrant-индексатор, doctor, ghost-свит
 internal/mmu/        семантический MMU сессий: страницы, tiers, faults, prefetch, translator (ADR 0005)
+internal/trajectory/ дрейф-журнал траектории эпика: выделенный проект Vikunja, дедуп, сводки (ADR 0006)
 internal/history/    BM25-индекс истории задач (ParadeDB pg_search, ILIKE-fallback)
 internal/reflection/ журнал рефлексии на PostgreSQL
 internal/syncd/      демон периодических синхов memory+history
@@ -282,6 +290,12 @@ viktor service -log-file syncd.log  # Windows: запуск как службы 
    (elevated, см. раздел «Автоматизация синхов»); альтернатива —
    `install-syncd.ps1` (Task Scheduler).
 
+Единственная внешняя зависимость в PATH — **git** (нужен `verify_review`,
+`trajectory_check` и step-вердиктам; на macOS ставится с Xcode Command
+Line Tools, на Windows — Git for Windows). Без git соответствующие
+операторы деградируют по общему паттерну `{supported:false}`, остальные
+не затронуты.
+
 На unix пути прежние: конфиг `~/.config/viktor/`, состояние
 `~/.local/state/viktor/` (XDG-переменные приоритетны).
 
@@ -459,6 +473,45 @@ MMU (memory management unit) — сессионный слой над треке
 Все 20 карточек темы (MMU-0…MMU-6.4) закрыты; live e2e против реального
 Qdrant и Vikunja — зелёные (`go test ./internal/mmu -run TestLiveE2E`).
 
+## Эпическая траектория (ADR 0006)
+
+Траектория — контрольная петля вокруг эпика: Epic = желаемое состояние
+(якоря из title/description), подзадачи = шаги, операторы сверяют diff с
+целью. Семантика строго **advisory** (ADR 0006 §1): вердикт — данные для
+агента, дрейф никогда не блокирует переходы и не создаёт Shadow Task.
+
+- **Baseline + target-якоря** — claim эпика (карточка с `subtask`-связями)
+  замораживает baseline SHA репо и снапшот якорей `Anchors(title, desc)`
+  в SQLite (`internal/fsmstate`, таблица `trajectory`) — переживает
+  рестарт; re-claim обновляет якоря, но не baseline (описание эпика
+  изменилось → цель изменилась, но стартовая позиция — факт).
+- **`trajectory_check`** — кумулятивный дифф `baseline...HEAD` (merge-base)
+  против **живых** якорей эпика: semantic/exact скоры, per-anchor
+  coverage (covered/missed с текстами). Все отказы →
+  `{supported:false}` — путь инструментов не падает.
+- **Step-вердикт** — done подзадачи эпика прикладывает `step_trajectory`:
+  дифф шага против якорей подзагачи; шаги — append-only история
+  (`trajectory_steps`). Задачи вне эпика — поведение без изменений.
+- **Дрейф-журнал** (карточка #1697) — дрейф-события копятся в выделенном
+  проекте «viktor-trajectory-drifts» (метка `drift`): дедуп по
+  (kind, task, хеш множества непокрытых якорей) — повтор дрейфа
+  инкрементирует `occurrences: N` и добавляет комментарий, карточки не
+  плодятся; сводка по эпику — только при первом дрейфе. Недоступный
+  трекер → no-op.
+- **Калибровка** (карточка #1698) — ретроспективный прогон по 20 закрытым
+  карточкам темы MMU: semantic min=0.60 med=0.66 (все «не в дрейфе»),
+  exact min=0.03 (ненадёжен, прецедент #886), порог **0.55**.
+  Воспроизводимо: `TestLiveTrajectoryCalibration -update-calibration`,
+  отчёт — [docs/TRAJECTORY-CALIBRATION.md](docs/TRAJECTORY-CALIBRATION.md).
+- **MMU-замыкание** (карточка #1699) — claim эпика пинит target-страницу
+  сессии (`task-<epic>`, переживает вытеснение); дрейф касается
+  fault-подобной страницы; рядом с каждым дрейф-вердиктом —
+  `trajectory_hints` (граф subtask/blocking/blocked: какие задачи
+  продолжают траекторию); `mmu_status` показывает счётчики
+  `drifts_recorded` / `drifts_deduped` / `drifts_hinted`.
+
+Все 7 карточек темы (#1693–#1699) закрыты и запушены.
+
 ## Подключение как MCP-сервер
 
 Пример для [opencode](https://opencode.ai) (`~/.config/opencode/opencode.json`):
@@ -503,7 +556,7 @@ Qdrant и Vikunja — зелёные (`go test ./internal/mmu -run TestLiveE2E`)
 
 ## Tool surface
 
-116 namespaced-инструментов — полный перенос upstream `main` (`task_*`, `project_*`, `today_*`, `batch_*`, `kanban_*`, `view_*`, `label_*`, `comment_*`, `teams_*`, `search_*`, `instance_*`, `ctx_*`, `config_*`, `cal_add_event`, `assign_*`, `triage_*`) + `task_batch_get` (конкурентные чтения), `project_share_team` (шаринг на команды), группа памяти (`memory_*`, `search_hybrid`, `search_history`) и MMU (`mmu_status`, `mmu_search`).
+116 namespaced-инструментов — полный перенос upstream `main` (`task_*`, `project_*`, `today_*`, `batch_*`, `kanban_*`, `view_*`, `label_*`, `comment_*`, `teams_*`, `search_*`, `instance_*`, `ctx_*`, `config_*`, `cal_add_event`, `assign_*`, `triage_*`) + `task_batch_get` (конкурентные чтения), `project_share_team` (шаринг на команды), группа памяти (`memory_*`, `search_hybrid`, `search_history`), MMU (`mmu_status`, `mmu_search`) и траектория (`trajectory_check`).
 
 Golden-тест фиксирует снапшот сёрфейса (`internal/tools/testdata/golden.json`) и падает при любом дрейфе; обновление после намеренного изменения:
 
@@ -766,7 +819,8 @@ ParadeDB (`deploy/paradedb-init/01_search_history.sql`); Go-стор держи�
 ## Статус
 
 Актуальный релиз: **v0.9.3** (Go, 116 tools, unit + golden + surface-check +
-live-тесты против реального Vikunja v2.7.1 и Qdrant).
+live-тесты против реального Vikunja v2.7.1 и Qdrant; macOS + Linux +
+Windows — CI-джобы и релизные артефакты для всех трёх ОС).
 
 Пройдено и в бою: полный перенос апстрима; multi-instance; shadow-offline;
 FSM-жизненный цикл с верификацией диффов; семантическая память (hybrid,
@@ -775,9 +829,12 @@ repo-scoped, doctor/full-rescan/ghost-свит); BM25-история (ParadeDB) 
 непрерывными целями (goals-маркер); журнал рефлексии в PostgreSQL;
 семантический MMU сессий — страницы/tiers, fault-детекция, working set,
 prefetch по графу задач, two-stage поиск с экспериментально
-подтверждённой точностью (docs/SEMANTIC-MMU-RESULTS.md). Ближайшие шаги —
-bot-идентичность агентов (card #616, ждёт апгрейда инстанса) и живой
-A/B политик замещения по `hit_rate_contribution` из рабочих сессий.
+подтверждённой точностью (docs/SEMANTIC-MMU-RESULTS.md); эпическая
+траектория — baseline/якоря, `trajectory_check`, step-вердикты,
+дрейф-журнал с дедупом, калибровка порогов (0.55) и MMU-замыкание
+(ADR 0006, карточки #1693–#1699). Ближайшие шаги — bot-идентичность
+агентов (card #616, ждёт апгрейда инстанса) и живой A/B политик
+замещения по `hit_rate_contribution` из рабочих сессий.
 
 ## Лицензия
 
