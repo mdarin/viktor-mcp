@@ -22,6 +22,7 @@ test-integration:
 
 lint:
 	golangci-lint run
+	@out=$$(gofmt -l . | grep -v '^deploy/' ); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 fmt:
 	$(GO) fmt ./...

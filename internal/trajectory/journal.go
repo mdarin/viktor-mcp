@@ -32,9 +32,9 @@ const DefaultDriftProjectTitle = "viktor-trajectory-drifts"
 // DriftEvent is one drift observation: which task drifted, against
 // which epic, and which anchors stayed uncovered.
 type DriftEvent struct {
-	Kind     string  // "epic" (trajectory_check) or "step" (subtask done)
-	TaskID   int     // the task whose diff drifted
-	EpicID   int     // the epic on whose trajectory the task sits (0 = unknown)
+	Kind     string // "epic" (trajectory_check) or "step" (subtask done)
+	TaskID   int    // the task whose diff drifted
+	EpicID   int    // the epic on whose trajectory the task sits (0 = unknown)
 	Semantic float64
 	Exact    float64
 	Missed   []string // uncovered anchor texts

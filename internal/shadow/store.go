@@ -15,8 +15,8 @@ import (
 	"strings"
 	"sync"
 
-	"viktor/internal/platform"
 	"time"
+	"viktor/internal/platform"
 )
 
 // Entry is one queued operation in the journal.

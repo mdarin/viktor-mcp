@@ -179,17 +179,17 @@ func (r *PageRegistry) StatusReport(ctx context.Context, sessionID string, k int
 		return nil, err
 	}
 	out := map[string]any{
-		"supported":              true,
-		"session_id":             sessionID,
-		"working_set_size":       wsSize,
-		"faults":                 rep.Faults,
-		"prefetch_total":         rep.Total,
-		"prefetch_useful":        rep.Useful,
-		"prefetch_unused":        rep.Unused,
-		"prefetch_pending":       rep.Pending,
-		"usefulness_window":      rep.K,
-		"hit_rate_contribution":  rep.HitRateContribution,
-		"prefetches":             rep.Entries,
+		"supported":             true,
+		"session_id":            sessionID,
+		"working_set_size":      wsSize,
+		"faults":                rep.Faults,
+		"prefetch_total":        rep.Total,
+		"prefetch_useful":       rep.Useful,
+		"prefetch_unused":       rep.Unused,
+		"prefetch_pending":      rep.Pending,
+		"usefulness_window":     rep.K,
+		"hit_rate_contribution": rep.HitRateContribution,
+		"prefetches":            rep.Entries,
 	}
 	return out, nil
 }

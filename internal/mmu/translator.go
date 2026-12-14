@@ -49,7 +49,7 @@ type TranslateResult struct {
 	BM25Engine string `json:"bm25_engine,omitempty"`
 	// Pages are the mmu pages whose keys survived the exact stage,
 	// in RRF order — the "semantic TLB" answer.
-	Pages []Page `json:"pages"`
+	Pages []Page   `json:"pages"`
 	Notes []string `json:"notes,omitempty"`
 	// Cached reports a TLB hit (translation served from cache).
 	Cached bool `json:"cached"`
@@ -64,8 +64,8 @@ const TLBTTL = 30 * time.Second
 const tlbCap = 128
 
 type tlbEntry struct {
-	res  *TranslateResult
-	at   time.Time
+	res *TranslateResult
+	at  time.Time
 }
 
 // Translator is the hybrid TLB's address translator (card MMU-5.2):
@@ -75,13 +75,13 @@ type tlbEntry struct {
 // subsystem; RRF runs in Go (the SQL variant is out of scope —
 // ParadeDB has no vector column).
 type Translator struct {
-	history HistorySearcher // nil = BM25 half off
+	history  HistorySearcher // nil = BM25 half off
 	semantic SemanticSearcher
-	store   *Store
-	k       int // candidate pool per half
-	ttl     time.Duration
-	mu      sync.Mutex
-	tlb     map[string]tlbEntry
+	store    *Store
+	k        int // candidate pool per half
+	ttl      time.Duration
+	mu       sync.Mutex
+	tlb      map[string]tlbEntry
 }
 
 // NewTranslator wires the halves; k ≤ 0 → 20 (the pool before the

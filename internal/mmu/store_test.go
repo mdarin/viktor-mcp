@@ -16,13 +16,13 @@ import (
 // fakeStore records calls and keeps points in memory; enough to unit
 // test the mmu layer without a live Qdrant.
 type fakeStore struct {
-	mu        sync.Mutex
-	exists    bool
-	dim       int
-	points    map[uint64]memory.Point
-	indexes   []string
-	calls     []string
-	failOn    string // call name suffix that must fail
+	mu      sync.Mutex
+	exists  bool
+	dim     int
+	points  map[uint64]memory.Point
+	indexes []string
+	calls   []string
+	failOn  string // call name suffix that must fail
 }
 
 func newFakeStore() *fakeStore {
@@ -54,7 +54,7 @@ func (f *fakeStore) CreatePayloadIndex(_ context.Context, _, field, schema strin
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.indexes = append(f.indexes, field+":"+schema)
-	return f.record("CreatePayloadIndex:"+field)
+	return f.record("CreatePayloadIndex:" + field)
 }
 
 func (f *fakeStore) Upsert(_ context.Context, _ string, points []memory.Point) error {

@@ -21,10 +21,10 @@ type DepNode struct {
 	TaskID   int64  `json:"task_id"`
 	Title    string `json:"title"`
 	Done     bool   `json:"done"`
-	Relation string `json:"relation"`      // kind linking this node to its parent
-	ParentID int64  `json:"parent_id"`     // 0 for the root
-	Depth    int    `json:"depth"`         // 0 = the active task itself
-	Why      string `json:"why"`           // why-trace, internal/scoring style
+	Relation string `json:"relation"`  // kind linking this node to its parent
+	ParentID int64  `json:"parent_id"` // 0 for the root
+	Depth    int    `json:"depth"`     // 0 = the active task itself
+	Why      string `json:"why"`       // why-trace, internal/scoring style
 }
 
 // DepGraph is the local dependency graph of the active task (card

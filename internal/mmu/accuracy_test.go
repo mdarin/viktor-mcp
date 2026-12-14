@@ -208,7 +208,11 @@ func rankAt(ranking []string, want string) int {
 // channel over the golden set. The report with the numbers lives in
 // docs/MMU-ACCURACY.md and in the card.
 func TestTwoStageAccuracyBenchmark(t *testing.T) {
-	type scores struct{ name string; h1, h3 float64; mrr float64 }
+	type scores struct {
+		name   string
+		h1, h3 float64
+		mrr    float64
+	}
 	run := func(name string, ch func(string) []string) scores {
 		s := scores{name: name}
 		for _, g := range accGolden {

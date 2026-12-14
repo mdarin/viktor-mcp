@@ -15,8 +15,8 @@ package mmu
 //   - thought (6.0): dialogue/reasoning content is NOT reconstructable
 //     from anywhere else — the most expensive kind of loss.
 var sourceBase = map[SourceKind]float64{
-	SourceTask:   1.0,
-	SourceTool:   3.0,
+	SourceTask:    1.0,
+	SourceTool:    3.0,
 	SourceThought: 6.0,
 }
 

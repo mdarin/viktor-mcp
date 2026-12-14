@@ -247,9 +247,9 @@ func handleProjectExport(r *Registry) mcp.ToolHandlerFor[ProjectExportIn, any] {
 				trimmed = append(trimmed, trimTask(t))
 			}
 			exports = append(exports, map[string]any{
-				"project":     trimProject(p),
-				"tasks":       trimmed,
-				"task_count":  len(trimmed),
+				"project":    trimProject(p),
+				"tasks":      trimmed,
+				"task_count": len(trimmed),
 			})
 		}
 		return nil, map[string]any{
@@ -500,13 +500,13 @@ func setupKanbanCore(ctx context.Context, r *Registry, projectID int, viewTitle 
 		}
 	}
 	return map[string]any{
-		"project_id":      projectID,
-		"view_id":         viewID,
-		"view_existed":    viewExisted,
-		"buckets":         final,
-		"buckets_created": createdCount,
-		"buckets_deleted": deletedCount,
+		"project_id":             projectID,
+		"view_id":                viewID,
+		"view_existed":           viewExisted,
+		"buckets":                final,
+		"buckets_created":        createdCount,
+		"buckets_deleted":        deletedCount,
 		"buckets_kept_non_empty": keptNonEmpty,
-		"done_bucket_id":  doneBucketID,
+		"done_bucket_id":         doneBucketID,
 	}, nil
 }

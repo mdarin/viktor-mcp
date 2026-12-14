@@ -49,16 +49,16 @@ const (
 
 // Payload keys stored alongside the vector.
 const (
-	pkKey          = "key"          // stable page key, e.g. "task-44" / "tool-<hash>"
-	pkTaskID       = "task_id"      // join-key to the tracker (ADR 0003 convention)
-	pkSessionID    = "session_id"   // owning agent session
-	pkTier         = "tier"         // pinned | cached | cold
-	pkValidUntil   = "valid_until"  // RFC3339, empty = no expiry
+	pkKey          = "key"           // stable page key, e.g. "task-44" / "tool-<hash>"
+	pkTaskID       = "task_id"       // join-key to the tracker (ADR 0003 convention)
+	pkSessionID    = "session_id"    // owning agent session
+	pkTier         = "tier"          // pinned | cached | cold
+	pkValidUntil   = "valid_until"   // RFC3339, empty = no expiry
 	pkRecoveryCost = "recovery_cost" // heuristic estimate of restore cost
-	pkSource       = "source"       // task | tool | thought
-	pkTool         = "tool"         // producing tool for tool-result pages
-	pkSnippet      = "snippet"      // text preview; full text lives in the vector
-	pkCreatedAt    = "created_at"   // RFC3339
+	pkSource       = "source"        // task | tool | thought
+	pkTool         = "tool"          // producing tool for tool-result pages
+	pkSnippet      = "snippet"       // text preview; full text lives in the vector
+	pkCreatedAt    = "created_at"    // RFC3339
 )
 
 // Page is one semantic page: the unit the MMU pins, caches and evicts.
@@ -70,11 +70,11 @@ type Page struct {
 	TaskID       int64
 	SessionID    string
 	Tier         Tier
-	ValidUntil   string        // RFC3339 or "" (no expiry)
-	RecoveryCost float64       // heuristic units, see card MMU-6.1
+	ValidUntil   string  // RFC3339 or "" (no expiry)
+	RecoveryCost float64 // heuristic units, see card MMU-6.1
 	Source       SourceKind
-	Tool         string        // producing tool (tool-result pages, MMU-5.1)
-	CreatedAt    string        // RFC3339, filled on first upsert when empty
+	Tool         string // producing tool (tool-result pages, MMU-5.1)
+	CreatedAt    string // RFC3339, filled on first upsert when empty
 }
 
 // PageID derives the deterministic Qdrant point id from the instance and

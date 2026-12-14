@@ -56,10 +56,10 @@ func DefaultWritePolicy() WritePolicy {
 		MinChars: DefaultMinPageChars,
 		MaxChars: DefaultMaxPageChars,
 		DenyTools: map[string]struct{}{
-			"mmu_status":     {}, // machine vitrine
-			"memory_status":  {},
-			"kanban_setup":   {},
-			"task_complete":  {}, // one-word confirmations
+			"mmu_status":        {}, // machine vitrine
+			"memory_status":     {},
+			"kanban_setup":      {},
+			"task_complete":     {}, // one-word confirmations
 			"task_set_position": {},
 		},
 	}
